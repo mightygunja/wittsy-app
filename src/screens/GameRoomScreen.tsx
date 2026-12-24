@@ -1530,6 +1530,9 @@ const GameRoomScreen: React.FC = () => {
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scoresList}>
             {Object.entries(room.scores)
+              // Only people still at the table — a departed player's leftover
+              // score row would otherwise show up as "Unknown".
+              .filter(([userId]) => room.players.some(p => p.userId === userId))
               .sort(([, a], [, b]) => {
                 const scoreA = typeof a === 'object' ? (a.totalVotes || 0) : 0;
                 const scoreB = typeof b === 'object' ? (b.totalVotes || 0) : 0;

@@ -11,6 +11,10 @@
  *   everyone still seated, so every game keeps its own settlement keys.
  * - The engine only advances when a connected player's timer fires, so a
  *   lobby with nobody in it simply pauses and costs nothing.
+ * - People who close the app never tap Leave, so seats are settled every
+ *   round: anyone who misses LOBBY_IDLE_ROUNDS answers in a row is stood up
+ *   (bots take the seat), and a game no person has answered in for
+ *   LOBBY_STALE_MS is replaced when the next person joins.
  */
 
 const functions = require('firebase-functions');
@@ -19,6 +23,8 @@ const admin = require('firebase-admin');
 const LOBBY_MIN_PARTICIPANTS = 4;
 const LOBBY_WINNING_VOTES = 20;
 const NEXT_GAME_COUNTDOWN_SEC = 20;
+const LOBBY_IDLE_ROUNDS = 2;               // missed answers in a row before a seat is freed
+const LOBBY_STALE_MS = 10 * 60 * 1000;     // no person has answered for this long → replace the game
 
 const db = () => admin.firestore();
 const pointerRef = () => db().doc('config/casualLobby');
@@ -539,24 +545,135 @@ async function rollLobbyToNextGame(roomId, room) {
   return nextRef.id;
 }
 
-const joinCasualLobby = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError('unauthenticated', 'Sign in to join the Casual Lobby.');
-  }
-  const uid = context.auth.uid;
+/** A person's seat, built from their profile. */
+async function personSeat(uid, fallbackName) {
   const [userSnap, avatarSnap] = await Promise.all([
     db().doc(`users/${uid}`).get(),
     db().doc(`avatars/${uid}`).get(),
   ]);
-  const me = {
+  return {
     userId: uid,
-    username: userSnap.data()?.username || context.auth.token.name || 'Player',
+    username: userSnap.data()?.username || fallbackName || 'Player',
     avatar: null,
     avatarConfig: avatarSnap.data()?.config || null,
     isReady: true,
     isConnected: true,
     joinedAt: new Date().toISOString(),
   };
+}
+
+const ms = (v) => (!v ? 0 : typeof v.toMillis === 'function' ? v.toMillis() : new Date(v).getTime() || 0);
+
+/** When a person last answered in this lobby game (falls back to when it started). */
+const lastPersonActivity = (room) =>
+  ms(room.lastHumanActivityAt) || ms(room.startedAt) || ms(room.createdAt);
+
+/**
+ * Settle the lobby's seats at the end of a round's answer phase.
+ *
+ * Closing the app never removes anyone, so without this a lobby fills with
+ * people who left days ago: they count as seated, so no bots are added, and
+ * the round never gets enough answers to reach voting.
+ *
+ * - Anyone who answered: idle count reset.
+ * - Anyone seated before the round began who didn't answer: idle count +1;
+ *   at LOBBY_IDLE_ROUNDS they're stood up (and a 0-vote score row dropped,
+ *   so the scoreboard doesn't fill with unnamed players).
+ * - Anyone who answered but isn't seated (stood up earlier, still playing):
+ *   seated again when there's room.
+ * - Bots top the table back up. If no person is left the game is finished,
+ *   and the next person to join opens a fresh lobby.
+ *
+ * Idempotent per round (seatsSettledRound), since every client's timer calls
+ * the engine. Returns the seated players, or null when the game ended.
+ */
+async function settleLobbySeats(roomId, { round, roundStartedAt, answeredIds }) {
+  const roomRef = db().collection('rooms').doc(roomId);
+  const answered = new Set((answeredIds || []).filter((id) => !isBotId(id)));
+
+  // Profiles for returning players are read outside the transaction
+  const before = (await roomRef.get()).data();
+  if (!before || !before.isLobby || before.status !== 'active') return before ? before.players || [] : null;
+  const seatedBefore = new Set((before.players || []).map((p) => p.userId));
+  const returningSeats = await Promise.all(
+    [...answered].filter((id) => !seatedBefore.has(id)).map((id) => personSeat(id).catch(() => null))
+  );
+
+  return db().runTransaction(async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists) return null;
+    const room = snap.data();
+    if (!room.isLobby || room.status !== 'active') return room.players || [];
+    if ((room.seatsSettledRound || 0) >= round) return room.players || [];
+
+    const idle = { ...(room.idleRounds || {}) };
+    const kept = [];
+    const stoodUp = [];
+    for (const p of room.players || []) {
+      if (p.isBot) { kept.push(p); continue; }
+      if (answered.has(p.userId)) { delete idle[p.userId]; kept.push(p); continue; }
+      if (ms(p.joinedAt) > roundStartedAt) { kept.push(p); continue; } // sat down mid-round
+      idle[p.userId] = (idle[p.userId] || 0) + 1;
+      if (idle[p.userId] >= LOBBY_IDLE_ROUNDS) {
+        stoodUp.push(p.userId);
+        delete idle[p.userId];
+      } else {
+        kept.push(p);
+      }
+    }
+
+    const maxPlayers = room.settings?.maxPlayers || 12;
+    const reseated = [];
+    for (const seat of returningSeats) {
+      if (!seat || kept.length >= maxPlayers || kept.some((p) => p.userId === seat.userId)) continue;
+      kept.push(seat);
+      reseated.push(seat.userId);
+    }
+
+    const update = {
+      idleRounds: idle,
+      seatsSettledRound: round,
+    };
+    if (answered.size > 0) update.lastHumanActivityAt = admin.firestore.Timestamp.now();
+
+    // Nobody real is left — end this game; the next joiner opens a fresh one
+    if (!kept.some((p) => !p.isBot)) {
+      tx.update(roomRef, {
+        ...update,
+        players: kept,
+        status: 'finished',
+        endedAt: admin.firestore.Timestamp.now(),
+        endReason: 'lobby_idle',
+      });
+      console.log(`🪑 ${roomId}: everyone left (${stoodUp.length} idle seat(s) freed) — lobby game closed`);
+      return null;
+    }
+
+    const { players, added } = reconcileBots(kept, 'grow');
+    update.players = players;
+    stoodUp.forEach((id) => {
+      if (!(room.scores?.[id]?.totalVotes > 0)) {
+        update[`scores.${id}`] = admin.firestore.FieldValue.delete();
+      }
+    });
+    [...added, ...reseated].forEach((id) => {
+      if (!room.scores?.[id]) update[`scores.${id}`] = emptyScore();
+    });
+    tx.update(roomRef, update);
+
+    if (stoodUp.length || reseated.length || added.length) {
+      console.log(`🪑 ${roomId} r${round}: freed ${stoodUp.length} idle seat(s), reseated ${reseated.length}, added ${added.length} bot(s)`);
+    }
+    return players;
+  });
+}
+
+const joinCasualLobby = functions.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Sign in to join the Casual Lobby.');
+  }
+  const uid = context.auth.uid;
+  const me = await personSeat(uid, context.auth.token.name);
 
   const outcome = await db().runTransaction(async (tx) => {
     const pointer = await tx.get(pointerRef());
@@ -567,16 +684,20 @@ const joinCasualLobby = functions.https.onCall(async (data, context) => {
     const people = room ? (room.players || []).filter((p) => !p.isBot) : [];
 
     // Already seated in the live lobby — just go back in
-    if (room && room.status !== 'finished' && people.some((p) => p.userId === uid)) {
+    const stillLive = room && room.status !== 'finished'
+      && !(room.status === 'active' && Date.now() - lastPersonActivity(room) > LOBBY_STALE_MS);
+    if (stillLive && people.some((p) => p.userId === uid)) {
       return { roomId: currentId, needsStart: false };
     }
 
     // Open a fresh lobby when there isn't one, it finished, or it's a stale
-    // bots-only game nobody is playing (don't drop a newcomer into a game the
-    // bots are about to win).
+    // game: bots only (don't drop a newcomer into a game the bots are about
+    // to win), or no person has answered in a while (the seats belong to
+    // people who closed the app — their game stopped when they did).
     const staleBotsOnly = !!room && room.status === 'active' && people.length === 0;
-    if (!room || !room.isLobby || room.status === 'finished' || staleBotsOnly) {
-      if (staleBotsOnly) {
+    const abandoned = !!room && room.status === 'active' && Date.now() - lastPersonActivity(room) > LOBBY_STALE_MS;
+    if (!room || !room.isLobby || room.status === 'finished' || staleBotsOnly || abandoned) {
+      if (staleBotsOnly || abandoned) {
         tx.update(roomRef, {
           status: 'finished',
           endedAt: admin.firestore.Timestamp.now(),
@@ -650,7 +771,10 @@ module.exports = {
   newLobbyRoom,
   startLobbyIfWaiting,
   topUpLobbyBots,
+  settleLobbySeats,
   rollLobbyToNextGame,
   LOBBY_MIN_PARTICIPANTS,
+  LOBBY_IDLE_ROUNDS,
+  LOBBY_STALE_MS,
   BOT_ANSWERS,
 };

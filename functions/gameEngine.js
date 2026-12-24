@@ -10,7 +10,7 @@
  */
 
 const admin = require('firebase-admin');
-const { isCleanForPublic } = require('./contentFilter');
+const { isCleanForPublic, cleanForTable } = require('./contentFilter');
 const { settleRatings } = require('./elo');
 const casualLobby = require('./casualLobby');
 const botBrain = require('./botBrain');
@@ -236,9 +236,6 @@ async function advancePhase(roomId) {
       // House bots (Casual Lobby) answer at the deadline, so the "everyone
       // has submitted" early-advance check counts people only.
       const playerCount = (roomData.players || []).filter(p => !p.isBot).length;
-      const lobbyBotIds = roomData.isLobby
-        ? (roomData.players || []).filter(p => p.isBot).map(p => p.userId)
-        : [];
 
       // Clock-skew guard: a client with a fast clock (or a buggy timer) must not be
       // able to end the submission phase early for the whole room. Only allow an
@@ -263,6 +260,52 @@ async function advancePhase(roomId) {
           validSubmissions[userId] = phrase;
         }
       });
+
+      // Casual Lobby: free the seats of people who've stopped answering (they
+      // closed the app) so bots can fill in, before this round's bots answer.
+      let seatedPlayers = roomData.players || [];
+      if (roomData.isLobby) {
+        const settled = await casualLobby.settleLobbySeats(roomId, {
+          round: freshSubGame.round || 0,
+          roundStartedAt: freshSubGame.phaseStart || 0,
+          answeredIds: Object.keys(validSubmissions),
+        }).catch((err) => {
+          console.error(`⚠️ Seat settlement failed for ${roomId}:`, err.message);
+          return seatedPlayers;
+        });
+        if (settled === null) {
+          // Nobody real is left: the game was closed — clear its live state
+          console.log(`🏁 ${roomId}: lobby game closed (nobody left playing)`);
+          await rtdb.ref(`rooms/${roomId}/game`).remove();
+          await rtdb.ref(`rooms/${roomId}/submissions`).remove();
+          return;
+        }
+        seatedPlayers = settled;
+        // Only seated players' answers go on the board
+        const seatedIds = new Set(seatedPlayers.map(p => p.userId));
+        Object.keys(validSubmissions).forEach((id) => {
+          if (!seatedIds.has(id)) delete validSubmissions[id];
+        });
+      }
+      const lobbyBotIds = roomData.isLobby
+        ? seatedPlayers.filter(p => p.isBot).map(p => p.userId)
+        : [];
+
+      // Answers are shown to everyone at the table — often strangers. Mask
+      // slurs and explicit words, and drop answers that sexualize minors or
+      // are mostly masked, unless the room turned its filter off.
+      if ((roomData.settings?.profanityFilter || 'medium') !== 'off') {
+        Object.entries(validSubmissions).forEach(([userId, phrase]) => {
+          const cleaned = cleanForTable(phrase);
+          if (cleaned === null) {
+            console.log(`🚫 ${roomId}: an answer was removed by the content filter`);
+            delete validSubmissions[userId];
+          } else if (cleaned !== phrase) {
+            console.log(`🚫 ${roomId}: an answer was masked by the content filter`);
+            validSubmissions[userId] = cleaned;
+          }
+        });
+      }
       // Bot answers: the ones Claude wrote for this prompt when they arrived in
       // time, else the canned pool (deterministic per room+round, so concurrent
       // advance calls still write identical voting cards).
