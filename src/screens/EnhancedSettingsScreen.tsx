@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import Constants from 'expo-constants';
 import { useAuth } from '../hooks/useAuth';
 import { useSettings } from '../contexts/SettingsContext';
 import { Card } from '../components/common/Card';
@@ -255,7 +256,7 @@ export const EnhancedSettingsScreen: React.FC<{ navigation: any }> = ({ navigati
 
             {/* App Info */}
             <View style={styles.appInfo}>
-              <Text style={styles.appInfoText}>WITTSY v1.0.0</Text>
+              <Text style={styles.appInfoText}>WITTZ v{Constants.expoConfig?.version || ''}</Text>
               <Text style={styles.appInfoText}>
                 Last updated: {new Date(settings.lastUpdated).toLocaleDateString()}
               </Text>

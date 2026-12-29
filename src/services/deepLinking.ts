@@ -4,8 +4,18 @@
  */
 
 import * as Linking from 'expo-linking';
-import { Share } from 'react-native';
+import { Share, Platform } from 'react-native';
 import { DeepLinkConfig, DeepLinkURL, DEEP_LINK_SCHEMES, DEEP_LINK_PATHS } from '../types/platform';
+
+// On web, capture the address the visitor actually opened (e.g. /play or
+// /game/ABC123) at load time. React Navigation rewrites any path it doesn't
+// route (deliberately, for invite links) to "/" before initialize() runs,
+// so Linking.getInitialURL() would only ever see the home page. Used once:
+// the navigator can remount (e.g. during sign-in) and re-run initialize().
+let webInitialUrl: string | null =
+  Platform.OS === 'web' && (globalThis as any).location
+    ? String((globalThis as any).location.href)
+    : null;
 
 class DeepLinkingService {
   private listeners: ((config: DeepLinkConfig) => void)[] = [];
@@ -20,7 +30,13 @@ class DeepLinkingService {
       console.log('🔗 Navigation ref available:', !!navigationRef?.current);
       
       // Get initial URL (if app was opened via deep link)
-      const initialUrl = await Linking.getInitialURL();
+      let initialUrl: string | null;
+      if (Platform.OS === 'web') {
+        initialUrl = webInitialUrl;
+        webInitialUrl = null;
+      } else {
+        initialUrl = await Linking.getInitialURL();
+      }
       if (initialUrl) {
         console.log('📱 Initial deep link URL:', initialUrl);
         console.log('📱 Navigation ref at initial URL:', !!navigationRef?.current);

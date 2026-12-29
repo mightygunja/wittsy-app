@@ -112,12 +112,12 @@ export const ReferralScreen: React.FC = () => {
     haptics.medium();
 
     try {
-      const message = `🎮 Join me on Wittsy - the funniest party game!\n\nUse my code: ${referralCode}\n\nYou'll get ${REFERRAL_REWARDS.INVITEE_BONUS} free coins when you sign up! 🎁`;
+      const message = `🎮 Join me on Wittz - the funniest party game!\n\nUse my code: ${referralCode}\n\nYou'll get ${REFERRAL_REWARDS.INVITEE_BONUS} free coins when you sign up! 🎁`;
 
       const { Share } = await import('react-native');
       await Share.share({
         message,
-        title: 'Join Wittsy!',
+        title: 'Join Wittz!',
       });
 
       analytics.logEvent('referral_shared', {

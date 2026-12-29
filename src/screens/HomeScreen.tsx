@@ -146,27 +146,63 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     
     // Check daily login reward will be handled by useFocusEffect
     
-    // Check if user needs to see tutorial
-    const checkTutorial = () => {
-      // Not over a game: someone who arrived through an invite link is
-      // already playing, and the tutorial would pop up on top of it.
+    // Check if user needs to see tutorial. Only over Home, never over a game:
+    // someone who arrived through an invite link is already playing. Checked
+    // again when the delay fires — an invite navigates away within it.
+    let tutorialTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleTutorial = () => {
+      if (tutorialTimer) clearTimeout(tutorialTimer);
+      tutorialTimer = null;
       if (userProfile && !userProfile.gameplayTutorialCompleted && navigation.isFocused()) {
-        setTimeout(() => setShowTutorial(true), 1500);
+        tutorialTimer = setTimeout(() => {
+          if (navigation.isFocused()) setShowTutorial(true);
+        }, 1500);
       }
     };
-    
-    checkTutorial();
+    scheduleTutorial();
+    // Back on Home (e.g. after an invite game) — offer it then
+    const unsubscribeFocus = navigation.addListener('focus', scheduleTutorial);
+    return () => {
+      unsubscribeFocus();
+      if (tutorialTimer) clearTimeout(tutorialTimer);
+    };
   }, [user, userProfile]);
+
+  // Leaving Home (e.g. an invite link opening a game) closes the tutorial and
+  // daily reward — they're modals and would otherwise sit on top of the game.
+  // Both are checked again when Home regains focus.
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('blur', () => {
+      setShowTutorial(false);
+      // Hide (don't leave the room) — offered again when Home regains focus
+      setRejoinTarget((target) => {
+        if (target) rejoinCheckedRef.current = false;
+        return null;
+      });
+      setShowDailyReward((showing) => {
+        if (showing) dailyRewardCheckedRef.current = false; // unclaimed — offer again
+        return false;
+      });
+    });
+    return unsubscribe;
+  }, [navigation]);
 
   // Offer to rejoin a live game after an app kill/refresh. GameRoomScreen
   // saves the current room session; if it was never cleared by a normal
   // leave and the room is still running, prompt instead of silently
   // leaving the player as a ghost in the game.
+  //
+  // Only offered on Home: when an invite link has already put the player in
+  // a game, the prompt would sit on top of it — and "No Thanks" leaves the
+  // room, pulling them out of the game they just joined. Deferred until Home
+  // is focused instead.
   useEffect(() => {
-    if (!user?.uid || !userProfile || rejoinCheckedRef.current) return;
-    rejoinCheckedRef.current = true;
+    if (!user?.uid || !userProfile) return;
 
-    (async () => {
+    const runCheck = async () => {
+      if (rejoinCheckedRef.current) return;
+      if (!navigation.isFocused()) return; // the focus listener retries
+      rejoinCheckedRef.current = true;
       try {
         const session = await getCurrentRoom();
         if (!session || session.userId !== user.uid) return;
@@ -183,6 +219,10 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           return;
         }
 
+        if (!navigation.isFocused()) {
+          rejoinCheckedRef.current = false; // navigated away meanwhile — retry on focus
+          return;
+        }
         setRejoinTarget({
           roomId: session.roomId,
           roomName: session.roomName || roomSnap.data().name || 'your game',
@@ -190,7 +230,11 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       } catch (error) {
         console.error('Rejoin check failed:', error);
       }
-    })();
+    };
+
+    runCheck();
+    const unsubscribeFocus = navigation.addListener('focus', runCheck);
+    return unsubscribeFocus;
   }, [user?.uid, userProfile]);
 
   const handleRejoin = async () => {
@@ -438,8 +482,14 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       
       const status = await dailyRewardsService.canClaimToday(user.uid);
       if (status.canClaim && !status.alreadyClaimed && !showDailyReward) {
-        // Show modal after a short delay for better UX
+        // Show modal after a short delay for better UX — only if still on
+        // Home (an invite link may have opened a game in the meantime; the
+        // check runs again when Home regains focus)
         setTimeout(() => {
+          if (!navigation.isFocused()) {
+            dailyRewardCheckedRef.current = false; // offer it when Home regains focus
+            return;
+          }
           if (!showDailyReward && !dailyRewardClaimedThisSession) {
             setShowDailyReward(true);
           }

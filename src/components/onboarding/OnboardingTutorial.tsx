@@ -39,7 +39,7 @@ export interface TutorialStep {
 const TUTORIAL_STEPS: TutorialStep[] = [
   {
     id: 'welcome',
-    title: 'Welcome to Wittsy! 🎉',
+    title: 'Welcome to Wittz! 🎉',
     description: 'Get ready to unleash your creativity and wit! Let\'s show you around.',
     icon: '👋',
   },

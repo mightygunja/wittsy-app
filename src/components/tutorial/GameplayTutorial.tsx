@@ -33,7 +33,7 @@ interface TutorialStep {
 const TUTORIAL_STEPS: TutorialStep[] = [
   {
     id: 'welcome',
-    title: 'Welcome to Wittsy! 🎮',
+    title: 'Welcome to Wittz! 🎮',
     description: 'Learn how to play in just 60 seconds. Get ready to unleash your creativity!',
     icon: '👋',
     screenMockup: 'prompt',
