@@ -19,7 +19,7 @@ import { useGuestUpgrade } from '../hooks/useGuestUpgrade';
 import { dailyRewardsService } from '../services/dailyRewardsService';
 import { deepLinking } from '../services/deepLinking';
 import { TYPOGRAPHY, SPACING, RADIUS, ANIMATION } from '../utils/constants';
-import { getActiveRooms, subscribeToActiveRooms, createRoom, joinRoom, leaveRoom, getUserActiveRoom, getUserActiveCasualRoom, getRoomByCode, joinCasualLobby, subscribeToCasualLobby } from '../services/database';
+import { getActiveRooms, subscribeToActiveRooms, createRoom, joinRoom, leaveRoom, getUserActiveRoom, getUserActiveCasualRoom, getRoomByCode, joinCasualLobby, subscribeToCasualLobbyTables } from '../services/database';
 import { getCurrentRoom, clearCurrentRoom } from '../services/roomPersistence';
 import { RejoinRoomPrompt } from '../components/game/RejoinRoomPrompt';
 import { getUserGroups, subscribeToGroupActiveRooms, joinGroupViaInviteCode } from '../services/groups';
@@ -57,6 +57,8 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [rejoinTarget, setRejoinTarget] = useState<{ roomId: string; roomName: string } | null>(null);
   const rejoinCheckedRef = useRef(false);
   const [casualLobby, setCasualLobby] = useState<any | null>(null);
+  // Every lobby table (main + overflow) — the card counts people across all
+  const [lobbyTables, setLobbyTables] = useState<any[]>([]);
   const [joiningLobby, setJoiningLobby] = useState(false);
   const [dailyDate, setDailyDate] = useState<string | null>(null);
   const [dailyDay, setDailyDay] = useState<DailyPromptDay | null>(null);
@@ -278,10 +280,14 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     await clearCurrentRoom();
   };
 
-  // Live Casual Lobby card (follows the lobby pointer as games roll over)
+  // Live Casual Lobby card (follows the lobby pointer as games roll over,
+  // including overflow tables opened when the main one fills up)
   useEffect(() => {
     if (!user?.uid) return;
-    return subscribeToCasualLobby(setCasualLobby);
+    return subscribeToCasualLobbyTables(({ main, tables }) => {
+      setCasualLobby(main);
+      setLobbyTables(tables);
+    });
   }, [user?.uid]);
 
   // Daily Prompt card: today's prompt and whether I've answered it
@@ -1362,16 +1368,21 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               {selectedRoomType === 'ranked' ? 'Current Ranked Games' : 'Current Casual Games'}
             </Text>
             {selectedRoomType === 'casual' && (() => {
-              const lobbyPeople = (casualLobby?.players || []).filter((p: any) => !p.isBot).length;
-              const imInLobby = !!casualLobby?.players?.some((p: any) => p.userId === user?.uid);
-              const lobbyStatus = !casualLobby || casualLobby.status !== 'active'
+              const liveTables = lobbyTables.filter((t: any) => t.status !== 'finished');
+              const lobbyPeople = liveTables.reduce(
+                (n: number, t: any) => n + (t.players || []).filter((p: any) => !p.isBot).length, 0);
+              const myTable = liveTables.find((t: any) => (t.players || []).some((p: any) => p.userId === user?.uid));
+              const imInLobby = !!myTable;
+              // Status from the player's own table, else the main one
+              const shownTable = myTable || casualLobby;
+              const lobbyStatus = !shownTable || shownTable.status !== 'active'
                 ? 'Next game starting soon'
-                : `Game in progress${casualLobby.currentRound ? ` · Round ${casualLobby.currentRound}` : ''}`;
+                : `Game in progress${shownTable.currentRound ? ` · Round ${shownTable.currentRound}` : ''}`;
               return (
                 <TouchableOpacity
                   style={styles.lobbyPinnedCard}
-                  onPress={() => (imInLobby && casualLobby
-                    ? navigation.navigate('GameRoom', { roomId: casualLobby.roomId })
+                  onPress={() => (myTable
+                    ? navigation.navigate('GameRoom', { roomId: myTable.roomId })
                     : handleJoinCasualLobby())}
                   activeOpacity={0.85}
                   disabled={joiningLobby}
@@ -1381,14 +1392,16 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                       <Text style={styles.roomCardName}>🎉 Casual Lobby</Text>
                       <Badge text={imInLobby ? "YOU'RE IN" : 'ALWAYS OPEN'} variant="success" size="sm" />
                     </View>
-                    <Text style={styles.roomCardPlayers}>👥 {lobbyPeople} playing</Text>
+                    <Text style={styles.roomCardPlayers}>
+                      👥 {lobbyPeople} playing{liveTables.length > 1 ? ` · ${liveTables.length} tables` : ''}
+                    </Text>
                   </View>
                   <Text style={styles.lobbyPinnedSubtitle}>
                     Jump in anytime. First to {casualLobby?.settings?.winningVotes ?? 20} wins, then a new game starts right away. House bots keep the table full.
                   </Text>
                   <View style={styles.roomCardFooter}>
                     <Text style={styles.roomCardStatus}>
-                      {casualLobby?.status === 'active' ? '🎮' : '⏳'} {lobbyStatus}
+                      {shownTable?.status === 'active' ? '🎮' : '⏳'} {lobbyStatus}
                     </Text>
                     <Text style={styles.lobbyPinnedCta}>
                       {joiningLobby ? 'Joining…' : imInLobby ? 'Return ›' : 'Join ›'}

@@ -579,6 +579,64 @@ export const subscribeToCasualLobby = (callback: (room: Room | null) => void): (
 };
 
 /**
+ * Live view of every Casual Lobby table: the main one plus any overflow
+ * tables opened when the lobby filled up (config/casualLobby.tables).
+ * Calls back with the main table and all listed tables as they change.
+ */
+export const subscribeToCasualLobbyTables = (
+  callback: (lobby: { main: Room | null; tables: Room[] }) => void
+): (() => void) => {
+  const roomUnsubs = new Map<string, () => void>();
+  const rooms = new Map<string, Room>();
+  let mainId: string | null = null;
+  let order: string[] = [];
+
+  const emit = () => {
+    const tables = order.map((id) => rooms.get(id)).filter(Boolean) as Room[];
+    callback({ main: (mainId && rooms.get(mainId)) || null, tables });
+  };
+
+  const pointerUnsub = onSnapshot(
+    doc(firestore, 'config', 'casualLobby'),
+    (pointerSnap) => {
+      const data: any = pointerSnap.exists() ? pointerSnap.data() : {};
+      mainId = data.roomId || null;
+      const ids: string[] = Array.isArray(data.tables) ? [...data.tables] : [];
+      if (mainId && !ids.includes(mainId)) ids.unshift(mainId);
+      order = ids.slice(0, 30);
+
+      // Drop tables no longer listed; follow new ones
+      [...roomUnsubs.keys()].forEach((id) => {
+        if (!order.includes(id)) {
+          roomUnsubs.get(id)?.();
+          roomUnsubs.delete(id);
+          rooms.delete(id);
+        }
+      });
+      order.forEach((id) => {
+        if (roomUnsubs.has(id)) return;
+        roomUnsubs.set(id, onSnapshot(
+          doc(firestore, 'rooms', id),
+          (roomSnap) => {
+            if (roomSnap.exists()) rooms.set(id, { roomId: roomSnap.id, ...roomSnap.data() } as Room);
+            else rooms.delete(id);
+            emit();
+          },
+          () => { rooms.delete(id); emit(); }
+        ));
+      });
+      emit();
+    },
+    () => callback({ main: null, tables: [] })
+  );
+  return () => {
+    pointerUnsub();
+    roomUnsubs.forEach((unsub) => unsub());
+    roomUnsubs.clear();
+  };
+};
+
+/**
  * Update room settings (host only)
  * Ranked games cannot have their settings changed
  */

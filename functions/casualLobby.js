@@ -1,7 +1,11 @@
 /**
  * Casual Lobby — one always-open casual game anyone can drop into.
  *
- * - config/casualLobby { roomId } points at the current lobby room.
+ * - config/casualLobby { roomId, tables } — tables lists every live lobby
+ *   game; roomId is the main one (the one Home shows). When a table is full
+ *   (maxPlayers people), the next person opens an overflow table: games run
+ *   independently, newcomers go to the fullest table with a free seat, and
+ *   tables close themselves when their people leave.
  * - Joins go through joinCasualLobby so seating, house bots, and starting
  *   the game happen server-side in one place (no join lock, no human host).
  * - House bots fill seats up to LOBBY_MIN_PARTICIPANTS so a game runs with
@@ -30,8 +34,18 @@ const NEXT_GAME_COUNTDOWN_SEC = 20;
 const LOBBY_IDLE_ROUNDS = 2;               // missed answers in a row before a seat is freed
 const LOBBY_STALE_MS = 10 * 60 * 1000;     // no person has answered for this long → replace the game
 
+const LOBBY_MAX_TABLES = 25;               // overflow cap (~300 people); keeps each join's reads bounded
+
 const db = () => admin.firestore();
 const pointerRef = () => db().doc('config/casualLobby');
+
+/** Live table ids from the pointer (older pointers only have roomId). */
+const pointerTables = (pointer) => {
+  const d = pointer && pointer.exists ? pointer.data() : {};
+  const list = Array.isArray(d.tables) ? d.tables : [];
+  if (d.roomId && !list.includes(d.roomId)) list.unshift(d.roomId);
+  return list.slice(0, LOBBY_MAX_TABLES + 5);
+};
 
 const BOT_ROSTER = [
   { userId: 'bot_pixel', username: 'PixelBot', avatarConfig: { skin: 'skin_medium', eyes: 'eyes_happy', mouth: 'mouth_grin', hair: 'hair_short', accessories: ['acc_glasses'], clothing: 'clothing_casual', background: 'bg_blue', effects: [] }, persona: 'deadpan and literal, lands on one oddly specific mundane detail' },
@@ -541,9 +555,18 @@ async function rollLobbyToNextGame(roomId, room) {
     const pointer = await tx.get(pointerRef());
     tx.set(nextRef, next);
     tx.update(db().collection('rooms').doc(roomId), { nextRoomId: nextRef.id });
-    // Only the real lobby moves the pointer — never a simulation/test room.
-    if (!room.isSimulation && (!pointer.exists || pointer.data().roomId === roomId)) {
-      tx.set(pointerRef(), { roomId: nextRef.id, updatedAt: admin.firestore.Timestamp.now() });
+    // Only real lobby tables are listed — never a simulation/test room.
+    if (!room.isSimulation) {
+      const tables = pointerTables(pointer);
+      const at = tables.indexOf(roomId);
+      if (at >= 0) tables[at] = nextRef.id;
+      else tables.push(nextRef.id);
+      const main = pointer.exists ? pointer.data().roomId : null;
+      tx.set(pointerRef(), {
+        roomId: !main || main === roomId ? nextRef.id : main,
+        tables,
+        updatedAt: admin.firestore.Timestamp.now(),
+      });
     }
   });
   return nextRef.id;
@@ -681,48 +704,76 @@ const joinCasualLobby = functions.https.onCall(async (data, context) => {
 
   const outcome = await db().runTransaction(async (tx) => {
     const pointer = await tx.get(pointerRef());
-    const currentId = pointer.exists ? pointer.data().roomId : null;
-    const roomRef = currentId ? db().collection('rooms').doc(currentId) : null;
-    const snap = roomRef ? await tx.get(roomRef) : null;
-    const room = snap && snap.exists ? snap.data() : null;
-    const people = room ? (room.players || []).filter((p) => !p.isBot) : [];
+    const ids = pointerTables(pointer);
+    const snaps = ids.length ? await tx.getAll(...ids.map((id) => db().collection('rooms').doc(id))) : [];
+    const now = Date.now();
 
-    // Already seated in the live lobby — just go back in
-    const stillLive = room && room.status !== 'finished'
-      && !(room.status === 'active' && Date.now() - lastPersonActivity(room) > LOBBY_STALE_MS);
-    if (stillLive && people.some((p) => p.userId === uid)) {
-      return { roomId: currentId, needsStart: false };
-    }
+    // Sort every listed table: live, or stale (closed below), or gone
+    const live = [];
+    const stale = [];
+    snaps.forEach((snap) => {
+      if (!snap.exists) return;
+      const room = snap.data();
+      if (!room.isLobby || room.status === 'finished') return;
+      const people = (room.players || []).filter((p) => !p.isBot);
+      // A game nobody is playing: bots only (don't drop a newcomer into a
+      // game the bots are about to win), or no person has answered in a
+      // while (the seats belong to people who closed the app).
+      const staleBotsOnly = room.status === 'active' && people.length === 0;
+      const abandoned = room.status === 'active' && now - lastPersonActivity(room) > LOBBY_STALE_MS;
+      if (staleBotsOnly || abandoned) stale.push(snap.ref);
+      else live.push({ id: snap.id, ref: snap.ref, room, people });
+    });
 
-    // Open a fresh lobby when there isn't one, it finished, or it's a stale
-    // game: bots only (don't drop a newcomer into a game the bots are about
-    // to win), or no person has answered in a while (the seats belong to
-    // people who closed the app — their game stopped when they did).
-    const staleBotsOnly = !!room && room.status === 'active' && people.length === 0;
-    const abandoned = !!room && room.status === 'active' && Date.now() - lastPersonActivity(room) > LOBBY_STALE_MS;
-    if (!room || !room.isLobby || room.status === 'finished' || staleBotsOnly || abandoned) {
-      if (staleBotsOnly || abandoned) {
-        tx.update(roomRef, {
-          status: 'finished',
-          endedAt: admin.firestore.Timestamp.now(),
-          endReason: 'lobby_reset',
-        });
+    // Already seated at a live table — just go back in
+    const mine = live.find((t) => t.people.some((p) => p.userId === uid));
+    if (mine) return { roomId: mine.id, needsStart: false };
+
+    // Writes start here (all reads are done)
+    stale.forEach((ref) => tx.update(ref, {
+      status: 'finished',
+      endedAt: admin.firestore.Timestamp.now(),
+      endReason: 'lobby_reset',
+    }));
+
+    // The fullest table with a free seat, so people play together and
+    // emptier overflow tables wind down
+    const open = live
+      .filter((t) => t.people.length < (t.room.settings?.maxPlayers || 12))
+      .sort((a, b) => b.people.length - a.people.length);
+    const table = open[0];
+
+    const listIds = live.map((t) => t.id);
+    const savePointer = (extraId) => {
+      const tables = extraId ? [...listIds, extraId] : listIds;
+      const main = pointer.exists ? pointer.data().roomId : null;
+      tx.set(pointerRef(), {
+        // Keep the main table steady while it's live; else the busiest one
+        roomId: tables.includes(main) ? main
+          : ([...live].sort((a, b) => b.people.length - a.people.length)[0]?.id || extraId || null),
+        tables,
+        updatedAt: admin.firestore.Timestamp.now(),
+      });
+    };
+
+    if (!table) {
+      // No table, or every table is full: open a new one
+      if (live.length >= LOBBY_MAX_TABLES) {
+        throw new functions.https.HttpsError(
+          'resource-exhausted',
+          'The Casual Lobby is full right now — try again in a minute.'
+        );
       }
       const { players } = reconcileBots([me], 'full');
       const newRef = db().collection('rooms').doc();
-      tx.set(newRef, newLobbyRoom(players, (room?.gameNumber || 0) + 1));
-      tx.set(pointerRef(), { roomId: newRef.id, updatedAt: admin.firestore.Timestamp.now() });
+      const lastGame = snaps.reduce((n, sn) => Math.max(n, (sn.exists && sn.data().gameNumber) || 0), 0);
+      tx.set(newRef, newLobbyRoom(players, lastGame + 1));
+      savePointer(newRef.id);
       return { roomId: newRef.id, needsStart: true };
     }
 
+    const room = table.room;
     const maxPlayers = room.settings?.maxPlayers || 12;
-    if (people.length >= maxPlayers) {
-      throw new functions.https.HttpsError(
-        'resource-exhausted',
-        'The Casual Lobby is full right now — try again in a minute.'
-      );
-    }
-
     let players = [...(room.players || []), me];
     if (players.length > maxPlayers) {
       // Give a bot's seat to the person
@@ -732,7 +783,9 @@ const joinCasualLobby = functions.https.onCall(async (data, context) => {
 
     const update = { players };
     if (!room.scores?.[uid]) update[`scores.${uid}`] = emptyScore();
-    tx.update(roomRef, update);
+    tx.update(table.ref, update);
+    // Save when something changed, or to migrate an older pointer (roomId only)
+    if (stale.length || listIds.length !== ids.length || !Array.isArray(pointer.exists && pointer.data().tables)) savePointer(null);
 
     // A waiting lobby with no countdown running (or one that ran out with
     // nobody left to start it) starts right away.
@@ -740,8 +793,8 @@ const joinCasualLobby = functions.https.onCall(async (data, context) => {
       ? new Date(room.countdownStartedAt).getTime() + (room.countdownDuration || 0) * 1000
       : 0;
     return {
-      roomId: currentId,
-      needsStart: room.status === 'waiting' && Date.now() >= countdownEnd,
+      roomId: table.id,
+      needsStart: room.status === 'waiting' && now >= countdownEnd,
       peopleSeated: players.filter((p) => !p.isBot).map((p) => p.userId),
     };
   });
@@ -791,5 +844,6 @@ module.exports = {
   LOBBY_MIN_PARTICIPANTS,
   LOBBY_IDLE_ROUNDS,
   LOBBY_STALE_MS,
+  LOBBY_MAX_TABLES,
   BOT_ANSWERS,
 };
