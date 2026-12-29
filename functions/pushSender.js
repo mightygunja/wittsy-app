@@ -27,6 +27,10 @@ const TYPE_TO_PREF = {
   battle_pass: 'levelUp',
   prompt_approved: 'challengeUpdates',
   prompt_rejected: 'challengeUpdates',
+  daily_prompt: 'dailyPrompt',
+  daily_results: 'dailyPrompt',
+  play_now: 'playNow',
+  wittz_hour: 'playNow',
 };
 
 exports.sendPushOnNotification = functions.firestore

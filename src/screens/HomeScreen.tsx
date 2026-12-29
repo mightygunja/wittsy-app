@@ -26,11 +26,13 @@ import { getUserGroups, subscribeToGroupActiveRooms, joinGroupViaInviteCode } fr
 import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { firestore } from '../services/firebase';
 import { isUserAdmin } from '../utils/adminCheck';
-import { getBrowsableRankedRooms } from '../services/matchmaking';
+import { getBrowsableRankedRooms, createRankedRoom } from '../services/matchmaking';
 import { DEFAULT_SUBMISSION_TIME, DEFAULT_VOTING_TIME, WINNING_VOTES, MAX_PLAYERS } from '../utils/constants';
 
 import { screenWidth, contentWidth, isTablet, isLargeTablet, tabletContentStyle, tabletHorizontalPadding, scaleFontSize, scaleIconSize, getLineHeight } from '../utils/responsive';
 import { isDesktopWeb } from '../utils/webLayout';
+import { subscribeToDailyPointer, subscribeToDailyDay, subscribeToMyDailyAnswer, DailyPromptDay } from '../services/dailyPrompt';
+import { getWittzHourStatus, formatCountdown, formatLocalTime } from '../utils/wittzHour';
 const width = contentWidth;
 
 
@@ -56,6 +58,10 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const rejoinCheckedRef = useRef(false);
   const [casualLobby, setCasualLobby] = useState<any | null>(null);
   const [joiningLobby, setJoiningLobby] = useState(false);
+  const [dailyDate, setDailyDate] = useState<string | null>(null);
+  const [dailyDay, setDailyDay] = useState<DailyPromptDay | null>(null);
+  const [dailyAnswered, setDailyAnswered] = useState(false);
+  const [wittzHour, setWittzHour] = useState(() => getWittzHourStatus());
   const [activeRooms, setActiveRooms] = useState<any[]>([]);
   const [userActiveRoom, setUserActiveRoom] = useState<any | null>(null);
   const [userActiveCasualRoom, setUserActiveCasualRoom] = useState<any | null>(null);
@@ -228,6 +234,41 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     return subscribeToCasualLobby(setCasualLobby);
   }, [user?.uid]);
 
+  // Daily Prompt card: today's prompt and whether I've answered it
+  useEffect(() => {
+    if (!user?.uid) return;
+    return subscribeToDailyPointer((p) => setDailyDate(p.date));
+  }, [user?.uid]);
+  useEffect(() => {
+    if (!user?.uid || !dailyDate) return;
+    const a = subscribeToDailyDay(dailyDate, setDailyDay);
+    const b = subscribeToMyDailyAnswer(dailyDate, user.uid, (ans) => setDailyAnswered(!!ans));
+    return () => { a(); b(); };
+  }, [user?.uid, dailyDate]);
+
+  // Wittz Hour card countdown
+  useEffect(() => {
+    const t = setInterval(() => setWittzHour(getWittzHourStatus()), 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Quick Play no longer opens empty ranked rooms (it falls back to the
+  // Casual Lobby), so the Ranked Lobby offers to start one explicitly.
+  const [creatingRanked, setCreatingRanked] = useState(false);
+  const handleCreateRankedRoom = async () => {
+    if (!user?.uid || !userProfile?.username || creatingRanked) return;
+    setCreatingRanked(true);
+    try {
+      const elo = (userProfile as any).rankedRating || userProfile.rating || 1200;
+      const roomId = await createRankedRoom(user.uid, userProfile.username, elo);
+      navigation.navigate('GameRoom', { roomId });
+    } catch (error: any) {
+      Alert.alert('Couldn\'t Start', error?.message || 'Failed to create a ranked room. Please try again.');
+    } finally {
+      setCreatingRanked(false);
+    }
+  };
+
   const handleJoinCasualLobby = async () => {
     if (joiningLobby) return;
     setJoiningLobby(true);
@@ -264,11 +305,27 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         return;
       }
 
+      // Casual Lobby invite (wittz.app/play) — join whatever game is running
+      if (config.screen === 'GameRoom' && config.params?.lobby) {
+        await handleJoinCasualLobby();
+        return;
+      }
+
       // Only handle GameRoom deep links
       if (config.screen === 'GameRoom' && config.params?.roomId) {
         const roomId = config.params.roomId;
         console.log('🎮 Attempting to join room from deep link:', roomId);
-        
+
+        // A link to a Casual Lobby room: seating goes through the server,
+        // and that game may have rolled over — join the current one.
+        try {
+          const linked = await getDoc(doc(firestore, 'rooms', roomId));
+          if (linked.exists() && linked.data().isLobby) {
+            await handleJoinCasualLobby();
+            return;
+          }
+        } catch (_) { /* fall through to the normal join */ }
+
         try {
           // Join the room first
           await joinRoom(roomId, user.uid, userProfile.username);
@@ -471,6 +528,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const handleTutorialComplete = async () => {
     setShowTutorial(false);
+    const firstTimer = ((userProfile as any)?.stats?.gamesPlayed || 0) === 0;
     if (user?.uid) {
       try {
         await updateDoc(doc(firestore, 'users', user.uid), {
@@ -480,6 +538,11 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       } catch (error) {
         console.error('Failed to mark tutorial as completed:', error);
       }
+    }
+    // New players go straight into a live game — a game is always running in
+    // the Casual Lobby, with bots filling the empty seats.
+    if (firstTimer) {
+      await handleJoinCasualLobby();
     }
   };
 
@@ -756,12 +819,53 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           ]}
         >
           <Button
-            title="➕ CREATE ROOM"
-            onPress={() => navigation.navigate('CreateRoom')}
+            title="▶ PLAY NOW"
+            onPress={handleJoinCasualLobby}
+            loading={joiningLobby}
             variant="gold"
             size="xl"
             fullWidth
           />
+        </Animated.View>
+
+        <Animated.View style={[styles.createRoomContainer, { opacity: fadeAnim }]}>
+          <Button
+            title="➕ CREATE ROOM"
+            onPress={() => navigation.navigate('CreateRoom')}
+            variant="outline"
+            size="lg"
+            fullWidth
+          />
+        </Animated.View>
+
+        {/* Daily Prompt + Wittz Hour */}
+        <Animated.View style={[styles.engageRow, { opacity: fadeAnim }]}>
+          <Card variant="elevated" onPress={() => navigation.navigate('DailyPrompt')} style={styles.engageCard}>
+            <View style={styles.engageInner}>
+              <Text style={styles.engageKicker}>📝 DAILY PROMPT</Text>
+              <Text style={styles.engageTitle} numberOfLines={2}>
+                {dailyDay?.text || 'A new prompt every day'}
+              </Text>
+              <Text style={[styles.engageSub, dailyAnswered && { color: COLORS.success }]}>
+                {dailyAnswered ? '✓ Answered — vote on others' : 'Answer now · vote on the funniest'}
+              </Text>
+            </View>
+          </Card>
+          <Card
+            variant={wittzHour.live ? 'glow' : 'elevated'}
+            onPress={handleJoinCasualLobby}
+            style={styles.engageCard}
+          >
+            <View style={styles.engageInner}>
+              <Text style={styles.engageKicker}>{wittzHour.live ? '🔥 WITTZ HOUR IS LIVE' : '🕗 WITTZ HOUR'}</Text>
+              <Text style={styles.engageTitle} numberOfLines={2}>
+                {wittzHour.live ? 'Real players are on — tap to play' : `Nightly at ${formatLocalTime(wittzHour.startMs)}`}
+              </Text>
+              <Text style={styles.engageSub}>
+                {wittzHour.live ? `Ends in ${formatCountdown(wittzHour.endsInMs)}` : `In ${formatCountdown(wittzHour.startsInMs)} · tap to play now`}
+              </Text>
+            </View>
+          </Card>
         </Animated.View>
 
         {/* Main Actions - 3 Button Grid */}
@@ -805,7 +909,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             <View style={styles.actionCard}>
               <Text style={styles.actionIcon}>⚡</Text>
               <Text style={styles.actionTitle} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.5} allowFontScaling={false}>QUICK MATCH</Text>
-              <Text style={styles.actionSubtitle} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.5} allowFontScaling={false}>Auto-Match Ranked</Text>
+              <Text style={styles.actionSubtitle} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.5} allowFontScaling={false}>Instant Game</Text>
             </View>
           </Card>
         </Animated.View>
@@ -1235,8 +1339,9 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                     </Text>
                     {selectedRoomType === 'ranked' && (
                       <Button
-                        title="Quick Play"
-                        onPress={() => navigation.navigate('QuickPlay')}
+                        title="Start a Ranked Room"
+                        onPress={handleCreateRankedRoom}
+                        loading={creatingRanked}
                         size="sm"
                         fullWidth
                         style={styles.emptyButton}
@@ -1499,6 +1604,37 @@ const createStyles = (COLORS: any) => StyleSheet.create({
   },
   createRoomContainer: {
     marginBottom: SPACING.md,
+  },
+  engageRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  engageCard: {
+    flex: 1,
+  },
+  engageInner: {
+    padding: SPACING.sm,
+    minHeight: 96,
+    justifyContent: 'space-between',
+  },
+  engageKicker: {
+    fontSize: scaleFontSize(11),
+    fontWeight: '800',
+    letterSpacing: 1,
+    color: COLORS.gold,
+    marginBottom: SPACING.xs,
+  },
+  engageTitle: {
+    fontSize: scaleFontSize(TYPOGRAPHY.fontSize.sm),
+    fontWeight: TYPOGRAPHY.fontWeight.semibold,
+    color: COLORS.text,
+    lineHeight: getLineHeight(scaleFontSize(TYPOGRAPHY.fontSize.sm)),
+  },
+  engageSub: {
+    fontSize: scaleFontSize(12),
+    color: COLORS.textSecondary,
+    marginTop: SPACING.xs,
   },
     mainActionsGrid: {
     flexDirection: 'row',

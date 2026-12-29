@@ -142,6 +142,14 @@ class DeepLinkingService {
       }
     }
 
+    // Casual Lobby invite: https://wittz.app/play (or wittsy://play) drops the
+    // player into whatever lobby game is running — the room changes every
+    // game, so lobby invites never point at a specific room.
+    if (path === '/play' || path === 'play' || (parsed.hostname === 'play' && (!path || path === '/'))) {
+      console.log('✅ Matched: Casual Lobby invite');
+      return { screen: 'GameRoom', params: { lobby: true } };
+    }
+
     // Match path to screen
     if (path === '/' || path === '/home') {
       console.log('✅ Matched: Home');

@@ -116,6 +116,40 @@ export const NotificationSettingsScreen: React.FC = () => {
           <View style={styles.settingCard}>
             <View style={styles.settingRow}>
               <View style={styles.settingInfo}>
+                <Text style={styles.settingLabel}>Daily Prompt</Text>
+                <Text style={styles.settingDescription}>
+                  Today’s prompt and how your answer did
+                </Text>
+              </View>
+              <Switch
+                value={settings.notifications.dailyPrompt !== false}
+                onValueChange={(value) => handleToggle('dailyPrompt', value)}
+                trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                thumbColor={COLORS.surface}
+              />
+            </View>
+          </View>
+
+          <View style={styles.settingCard}>
+            <View style={styles.settingRow}>
+              <View style={styles.settingInfo}>
+                <Text style={styles.settingLabel}>Live Games & Wittz Hour</Text>
+                <Text style={styles.settingDescription}>
+                  When people are playing right now, and the nightly Wittz Hour
+                </Text>
+              </View>
+              <Switch
+                value={settings.notifications.playNow !== false}
+                onValueChange={(value) => handleToggle('playNow', value)}
+                trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                thumbColor={COLORS.surface}
+              />
+            </View>
+          </View>
+
+          <View style={styles.settingCard}>
+            <View style={styles.settingRow}>
+              <View style={styles.settingInfo}>
                 <Text style={styles.settingLabel}>Turn Reminders</Text>
                 <Text style={styles.settingDescription}>
                   Remind you when it's your turn

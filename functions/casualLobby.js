@@ -19,9 +19,12 @@
 
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
+const engagement = require('./engagement');
 
 const LOBBY_MIN_PARTICIPANTS = 4;
-const LOBBY_WINNING_VOTES = 20;
+// Short games: a first visit is a few minutes, so a lobby game should be too
+// (with three bots and one person this is roughly 5–7 minutes).
+const LOBBY_WINNING_VOTES = 8;
 const NEXT_GAME_COUNTDOWN_SEC = 20;
 const LOBBY_IDLE_ROUNDS = 2;               // missed answers in a row before a seat is freed
 const LOBBY_STALE_MS = 10 * 60 * 1000;     // no person has answered for this long → replace the game
@@ -735,11 +738,22 @@ const joinCasualLobby = functions.https.onCall(async (data, context) => {
     const countdownEnd = room.countdownStartedAt
       ? new Date(room.countdownStartedAt).getTime() + (room.countdownDuration || 0) * 1000
       : 0;
-    return { roomId: currentId, needsStart: room.status === 'waiting' && Date.now() >= countdownEnd };
+    return {
+      roomId: currentId,
+      needsStart: room.status === 'waiting' && Date.now() >= countdownEnd,
+      peopleSeated: players.filter((p) => !p.isBot).map((p) => p.userId),
+    };
   });
 
   if (outcome.needsStart) {
     await startLobbyIfWaiting(db().collection('rooms').doc(outcome.roomId));
+  }
+
+  // Two or more real people at the table: tell engaged players a live game
+  // is on (throttled — see engagement.js). Never blocks or fails the join.
+  if (outcome.peopleSeated && outcome.peopleSeated.length >= 2) {
+    await engagement.maybeAnnouncePlayNow(outcome.roomId, outcome.peopleSeated)
+      .catch((err) => console.error('⚠️ play-now announcement failed:', err.message));
   }
   return { roomId: outcome.roomId };
 });

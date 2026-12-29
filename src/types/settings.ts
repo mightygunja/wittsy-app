@@ -85,6 +85,9 @@ export interface NotificationSettings {
   inAppEnabled: boolean;
   sound: boolean;
   vibration: boolean;
+  // Re-engagement pushes (server checks users/{uid}.notificationPrefs)
+  dailyPrompt: boolean;   // Daily Prompt reminders and results
+  playNow: boolean;       // "People are playing now" and Wittz Hour
 }
 
 // ==================== ACCESSIBILITY SETTINGS ====================
@@ -195,6 +198,8 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   inAppEnabled: true,
   sound: true,
   vibration: true,
+  dailyPrompt: true,
+  playNow: true,
 };
 
 export const DEFAULT_ACCESSIBILITY_SETTINGS: AccessibilitySettings = {

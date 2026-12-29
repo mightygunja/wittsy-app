@@ -32,6 +32,15 @@ const casualLobby = require('./casualLobby');
 exports.joinCasualLobby = casualLobby.joinCasualLobby;
 exports.startCasualLobby = casualLobby.startCasualLobby;
 
+const dailyPrompt = require('./dailyPrompt');
+exports.openDailyPrompt = dailyPrompt.openDailyPrompt;
+exports.dailyPromptReminder = dailyPrompt.dailyPromptReminder;
+exports.submitDailyAnswer = dailyPrompt.submitDailyAnswer;
+exports.voteDailyAnswer = dailyPrompt.voteDailyAnswer;
+
+const engagement = require('./engagement');
+exports.wittzHourReminder = engagement.wittzHourReminder;
+
 // One-time initialization
 exports.initializeCollections = initCollections.initializeCollections;
 

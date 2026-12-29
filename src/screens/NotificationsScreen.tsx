@@ -6,6 +6,7 @@ import { useNotifications } from '../hooks/useNotifications';
 import { useTheme } from '../hooks/useTheme';
 import { SPACING } from '../utils/constants';
 import { tabletHorizontalPadding } from '../utils/responsive';
+import { launchCasualLobby } from '../services/lobbyLauncher';
 
 export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { colors: COLORS } = useTheme();
@@ -114,6 +115,10 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
       if (notification.roomId) {
         navigation.navigate('GameRoom', { roomId: notification.roomId });
       }
+    } else if (notification.type === 'daily_prompt' || notification.type === 'daily_results') {
+      navigation.navigate('DailyPrompt');
+    } else if (notification.type === 'play_now' || notification.type === 'wittz_hour') {
+      launchCasualLobby(notification.type);
     }
   };
 
@@ -122,6 +127,10 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
       case 'friend_request': return '👋';
       case 'friend_accepted': return '✅';
       case 'game_invite': return '🎮';
+      case 'daily_prompt': return '📝';
+      case 'daily_results': return '🏆';
+      case 'play_now': return '🎉';
+      case 'wittz_hour': return '🔥';
       default: return '📬';
     }
   };

@@ -37,6 +37,7 @@ import { ReferralScreen } from '../screens/ReferralScreen';
 import { GroupsScreen } from '../screens/GroupsScreen';
 import { GroupDetailScreen } from '../screens/GroupDetailScreen';
 import { CreateGroupScreen } from '../screens/CreateGroupScreen';
+import { DailyPromptScreen } from '../screens/DailyPromptScreen';
 
 const Stack = createStackNavigator();
 
@@ -252,6 +253,11 @@ export const MainNavigator: React.FC = () => {
         name="CreateGroup"
         component={CreateGroupScreen}
         options={{ title: 'New Group' }}
+      />
+      <Stack.Screen
+        name="DailyPrompt"
+        component={DailyPromptScreen}
+        options={{ headerShown: false, title: 'Daily Prompt' }}
       />
     </Stack.Navigator>
   );

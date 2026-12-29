@@ -56,6 +56,7 @@ const webLinking: LinkingOptions<{}> | undefined =
             SubmitPrompt: 'prompts/submit',
             QuickPlay: 'quick-play',
             Referral: 'invite',
+            DailyPrompt: 'daily',
           },
         },
       }

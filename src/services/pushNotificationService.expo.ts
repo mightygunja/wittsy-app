@@ -9,6 +9,7 @@ import Constants from 'expo-constants';
 import { doc, updateDoc, addDoc, collection } from 'firebase/firestore';
 import { firestore } from './firebase';
 import { analytics } from './analytics';
+import { launchCasualLobby } from './lobbyLauncher';
 
 export type NotificationType = 
   | 'friend_request'
@@ -195,6 +196,14 @@ const handleNotificationPress = (notification: Notifications.Notification): void
       break;
     case 'battle_pass_level_up':
       navigationRef.current.navigate('BattlePass');
+      break;
+    case 'daily_prompt':
+    case 'daily_results':
+      navigationRef.current.navigate('DailyPrompt');
+      break;
+    case 'play_now':
+    case 'wittz_hour':
+      launchCasualLobby(notifData.type);
       break;
     default:
       navigationRef.current.navigate('Notifications');

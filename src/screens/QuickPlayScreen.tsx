@@ -10,8 +10,15 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
-import { findAvailableRankedRoom, createRankedRoom } from '../services/matchmaking';
-import { joinRoom } from '../services/database';
+import { findAvailableRankedRoom } from '../services/matchmaking';
+import { joinRoom, joinCasualLobby } from '../services/database';
+
+// How long to look for a ranked game before dropping into the Casual Lobby,
+// where a game is always running. Sitting alone in an empty ranked room was
+// where most new players gave up.
+const RANKED_SEARCH_MS = 10000;
+const RANKED_POLL_MS = 2500;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 import { SPACING } from '../utils/constants';
 import { createSettingsStyles } from '../styles/settingsStyles';
 import { BackButton } from '../components/common/BackButton';
@@ -42,9 +49,14 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       // Use actual user ELO from profile (rating or the new-profile default)
       const userElo = (userProfile as any).rankedRating || userProfile.rating || 1200;
 
-      // Try to find existing ranked room
-      setStatusMessage('Looking for available games...');
+      // Look for a ranked game for a few seconds
+      setStatusMessage('Looking for ranked players...');
+      const deadline = Date.now() + RANKED_SEARCH_MS;
       let room = await findAvailableRankedRoom(userElo);
+      while (!room && Date.now() + RANKED_POLL_MS <= deadline) {
+        await sleep(RANKED_POLL_MS);
+        room = await findAvailableRankedRoom(userElo);
+      }
 
       if (room) {
         setStatusMessage('Joining game...');
@@ -58,12 +70,11 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           navigation.navigate('GameRoom', { roomId: room.roomId });
         }
       } else {
-        // No room found - AUTO-CREATE new ranked room (host is already added as a player)
-        setStatusMessage('Creating new game...');
-
-        const roomId = await createRankedRoom(user.uid, userProfile.username, userElo);
-
-        navigation.navigate('GameRoom', { roomId });
+        // Nobody's queued for ranked right now — play straight away instead
+        // of waiting alone in an empty room.
+        setStatusMessage('No ranked players right now — joining a live game...');
+        const lobbyRoomId = await joinCasualLobby();
+        navigation.navigate('GameRoom', { roomId: lobbyRoomId });
       }
     } catch (error: any) {
       console.error('Quick Play error:', error);
@@ -100,14 +111,14 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
       <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>⚡ Ranked Matchmaking</Text>
+          <Text style={styles.sectionTitle}>⚡ Quick Match</Text>
           
           <View style={styles.settingCard}>
             <Text style={[styles.settingLabel, { marginBottom: SPACING.sm, textAlign: 'center' }]}>
-              Jump into a competitive ranked game
+              Jump into a game in seconds
             </Text>
             <Text style={[styles.settingDescription, { textAlign: 'center', marginBottom: SPACING.md }]}>
-              We'll match you with players of similar skill level based on your ELO rating
+              We look for a ranked game near your rating first. If nobody's queued, you go straight into a live Casual Lobby game instead of waiting.
             </Text>
 
             <View style={{ 
@@ -118,9 +129,9 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
             }}>
               <Text style={[styles.settingLabel, { marginBottom: SPACING.sm }]}>Game Rules</Text>
               <Text style={styles.settingDescription}>• 3-12 players per game</Text>
-              <Text style={styles.settingDescription}>• Auto-starts at 6 players (30s countdown)</Text>
-              <Text style={styles.settingDescription}>• Affects your ELO rating</Text>
-              <Text style={styles.settingDescription}>• No mid-game joins allowed</Text>
+              <Text style={styles.settingDescription}>• Ranked games affect your rating</Text>
+              <Text style={styles.settingDescription}>• Casual Lobby games start instantly, with bots in empty seats</Text>
+              <Text style={styles.settingDescription}>• Create a ranked room from the Ranked Lobby to wait for opponents</Text>
             </View>
           </View>
 

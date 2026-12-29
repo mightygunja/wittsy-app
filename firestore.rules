@@ -517,6 +517,21 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow write: if isAdmin();
     }
+
+    // Daily Prompt: answers and votes are written only by Cloud Functions
+    // (submitDailyAnswer / voteDailyAnswer), which validate and filter them.
+    match /dailyPrompts/{date} {
+      allow read: if isSignedIn();
+      allow write: if false;
+      match /answers/{uid} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+      match /voters/{uid} {
+        allow read: if isSignedIn() && request.auth.uid == uid;
+        allow write: if false;
+      }
+    }
     
     // Analytics Events
     match /analyticsEvents/{eventId} {

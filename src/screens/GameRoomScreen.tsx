@@ -944,10 +944,24 @@ const GameRoomScreen: React.FC = () => {
         return;
       }
 
-      const inviteUrl = `https://wittz.app/game/${roomId}?code=${roomCode}`;
-      const shareMessage = Platform.OS === 'ios' 
-        ? `🎮 Join my Wittz game!\n\nRoom Code: ${roomCode}\n\n${inviteUrl}`
-        : `🎮 Join my Wittz game room!\n\nTap to join: ${inviteUrl}\n\nOr use room code: ${roomCode}`;
+      // Casual Lobby games roll over to a new room every game, so lobby
+      // invites point at /play (whatever lobby game is running) instead.
+      const inviteUrl = room.isLobby
+        ? 'https://wittz.app/play'
+        : `https://wittz.app/game/${roomId}?code=${roomCode}`;
+      const shareMessage = room.isLobby
+        ? `🎮 I'm playing Wittz right now — come join the game!\n\n${inviteUrl}`
+        : Platform.OS === 'ios'
+          ? `🎮 Join my Wittz game!\n\nRoom Code: ${roomCode}\n\n${inviteUrl}`
+          : `🎮 Join my Wittz game room!\n\nTap to join: ${inviteUrl}\n\nOr use room code: ${roomCode}`;
+
+      // Desktop browsers mostly lack a share sheet — copy the link instead
+      const nav: any = Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator : null;
+      if (nav && !nav.share && nav.clipboard?.writeText) {
+        await nav.clipboard.writeText(shareMessage);
+        Alert.alert('Invite Link Copied', `Paste it to your friends:\n\n${inviteUrl}`);
+        return;
+      }
       
       console.log('📤 ========== SHARE DEBUG ==========');
       console.log('📤 Room ID:', roomId);
@@ -1515,6 +1529,11 @@ const GameRoomScreen: React.FC = () => {
               <Text style={styles.deleteButtonText}>Delete</Text>
             </TouchableOpacity>
           )}
+          {!room.isRanked && room.status === 'active' && (
+            <TouchableOpacity onPress={handleInvitePlayers} style={styles.inviteHeaderButton}>
+              <Text style={styles.inviteHeaderButtonText}>📲 Invite</Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity onPress={handleLeaveRoom} style={styles.leaveButton}>
             <Text style={styles.leaveButtonText}>Leave</Text>
           </TouchableOpacity>
@@ -1900,6 +1919,17 @@ const createStyles = (COLORS: any, SPACING: any) => StyleSheet.create({
     borderRadius: 6,
   },
   deleteButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontSize: 12,
+  },
+  inviteHeaderButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: COLORS.primary,
+    borderRadius: 6,
+  },
+  inviteHeaderButtonText: {
     color: '#FFFFFF',
     fontWeight: '600',
     fontSize: 12,
