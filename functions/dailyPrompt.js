@@ -61,11 +61,27 @@ async function pickPrompt(usedIds) {
   return from[Math.floor(Math.random() * from.length)];
 }
 
-/** Close a day: rank answers, pay the top three, store the results. Idempotent. */
+const CLOSING_STALE_MS = 10 * 60 * 1000;
+
+/**
+ * Close a day: rank answers, pay the podium, store the results.
+ * Safe to call more than once or concurrently (the scheduler can deliver a
+ * run twice, and noon re-runs rotate): the day is claimed in a transaction
+ * first, so only one caller ranks and pays.
+ */
 async function closeDay(date) {
   const ref = db().collection('dailyPrompts').doc(date);
-  const snap = await ref.get();
-  if (!snap.exists || snap.data().status === 'closed') return;
+  const claimed = await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return false;
+    const d = snap.data();
+    if (d.status === 'closed') return false;
+    // A claim that's been sitting for a while means its run crashed — retake it
+    if (d.status === 'closing' && Date.now() - ((d.closingAt && d.closingAt.toMillis()) || 0) < CLOSING_STALE_MS) return false;
+    tx.update(ref, { status: 'closing', closingAt: admin.firestore.Timestamp.now() });
+    return true;
+  });
+  if (!claimed) return;
 
   const answers = (await ref.collection('answers').get()).docs.map((d) => ({ ref: d.ref, ...d.data() }));
   answers.sort((a, b) => (b.votes || 0) - (a.votes || 0) || (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
@@ -77,7 +93,8 @@ async function closeDay(date) {
   answers.forEach((a, i) => {
     if ((a.votes || 0) !== prevVotes) { rank = i + 1; prevVotes = a.votes || 0; }
     writes.push([a.ref, { rank }]);
-    if (rank <= 3 && (a.votes || 0) > 0 && results.length < 3) {
+    // Everyone tied into the top three is on the podium and paid
+    if (rank <= 3 && (a.votes || 0) > 0) {
       results.push({ uid: a.uid, username: a.username || 'Player', answer: a.answer, votes: a.votes || 0, rank });
     }
   });
@@ -88,10 +105,15 @@ async function closeDay(date) {
     await batch.commit();
   }
 
-  // Coins for the podium (ties share the higher prize)
+  // Coins for the podium (ties share the higher prize). Only accounts that
+  // still exist are paid: updating a deleted one would fail the batch, and
+  // set+merge would resurrect it as a stub user doc.
+  const winnerRefs = results.map((r) => db().collection('users').doc(r.uid));
+  const winnerDocs = winnerRefs.length ? await db().getAll(...winnerRefs) : [];
+  const exists = new Set(winnerDocs.filter((d) => d.exists).map((d) => d.id));
   const payBatch = db().batch();
   results.forEach((r) => {
-    const coins = TOP_COINS[r.rank - 1] || 0;
+    const coins = exists.has(r.uid) ? (TOP_COINS[r.rank - 1] || 0) : 0;
     if (coins > 0) {
       payBatch.update(db().collection('users').doc(r.uid), { coins: admin.firestore.FieldValue.increment(coins) });
     }
@@ -112,12 +134,30 @@ async function rotate(now = new Date()) {
   const today = easternDate(now);
   const pointer = (await pointerRef().get()).data() || {};
 
-  if (pointer.date && pointer.date !== today) await closeDay(pointer.date);
+  // Close every past day that isn't closed yet — normally just yesterday,
+  // but this also retries a day whose close failed partway (left 'closing')
+  // or a day a missed run skipped. A failure here must never stop today's
+  // prompt opening.
+  try {
+    const unclosed = await db().collection('dailyPrompts').where('status', 'in', ['open', 'closing']).get();
+    const past = unclosed.docs.map((d) => d.id).filter((id) => id < today).sort();
+    for (const date of past) {
+      try {
+        await closeDay(date);
+      } catch (err) {
+        console.error(`📝 Closing ${date} failed (will retry next run):`, err.message);
+      }
+    }
+  } catch (err) {
+    console.error('📝 Could not look up unclosed days:', err.message);
+  }
 
   const todayRef = db().collection('dailyPrompts').doc(today);
-  if ((await todayRef.get()).exists) {
+  const todaySnap = await todayRef.get();
+  if (todaySnap.exists) {
     if (pointer.date !== today) {
-      await pointerRef().set({ date: today, prevDate: pointer.date || null }, { merge: true });
+      const used = [...(pointer.usedPromptIds || []), todaySnap.data().promptId].filter(Boolean).slice(-365);
+      await pointerRef().set({ date: today, prevDate: pointer.date || null, usedPromptIds: used }, { merge: true });
     }
     return today;
   }
@@ -174,6 +214,8 @@ const dailyPromptReminder = functions.pubsub
 
     const resultRecipients = [];
     if (prevDate) {
+      const prevDoc = (await db().collection('dailyPrompts').doc(prevDate).get()).data() || {};
+      const podium = new Set((prevDoc.results || []).map((r) => r.uid));
       const prev = await db().collection('dailyPrompts').doc(prevDate).collection('answers').get();
       const total = prev.size;
       prev.docs.forEach((d) => {
@@ -181,7 +223,7 @@ const dailyPromptReminder = functions.pubsub
         const u = byUid.get(a.uid);
         if (!canPush(u)) return;
         const votes = a.votes || 0;
-        const placing = a.rank && a.rank <= 3 && votes > 0
+        const placing = podium.has(a.uid)
           ? `🏆 You placed #${a.rank} of ${total}!`
           : `Your answer got ${votes} vote${votes === 1 ? '' : 's'}.`;
         resultRecipients.push({
@@ -237,7 +279,10 @@ const submitDailyAnswer = functions.https.onCall(async (data, context) => {
 
   const answerRef = dayRef.collection('answers').doc(uid);
   await db().runTransaction(async (tx) => {
-    const existing = await tx.get(answerRef);
+    const [day, existing] = await Promise.all([tx.get(dayRef), tx.get(answerRef)]);
+    if (!day.exists || day.data().status !== 'open') {
+      throw new functions.https.HttpsError('failed-precondition', "That Daily Prompt has closed — pull to refresh for today's.");
+    }
     if (existing.exists && (existing.data().votes || 0) > 0) {
       throw new functions.https.HttpsError('failed-precondition', 'Your answer already has votes, so it is locked in.');
     }
@@ -265,14 +310,19 @@ const voteDailyAnswer = functions.https.onCall(async (data, context) => {
   if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'Sign in to vote.');
   const uid = context.auth.uid;
   const target = String((data && data.answerUid) || '');
-  if (!target) throw new functions.https.HttpsError('invalid-argument', 'Pick an answer to vote for.');
+  if (!target || target.includes('/') || target.length > 128) {
+    throw new functions.https.HttpsError('invalid-argument', 'Pick an answer to vote for.');
+  }
   if (target === uid) throw new functions.https.HttpsError('invalid-argument', "You can't vote for your own answer.");
   const dayRef = await openDay(data && data.date);
 
   const voterRef = dayRef.collection('voters').doc(uid);
   const answerRef = dayRef.collection('answers').doc(target);
   const remaining = await db().runTransaction(async (tx) => {
-    const [voter, ans] = await Promise.all([tx.get(voterRef), tx.get(answerRef)]);
+    const [day, voter, ans] = await Promise.all([tx.get(dayRef), tx.get(voterRef), tx.get(answerRef)]);
+    if (!day.exists || day.data().status !== 'open') {
+      throw new functions.https.HttpsError('failed-precondition', "Voting for that Daily Prompt has closed.");
+    }
     if (!ans.exists) throw new functions.https.HttpsError('not-found', 'That answer is no longer here.');
     const targets = (voter.exists && voter.data().targets) || [];
     if (targets.includes(target)) throw new functions.https.HttpsError('already-exists', 'You already voted for that one.');

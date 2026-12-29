@@ -75,7 +75,8 @@ async function sendNotifications(type, recipients) {
         createdAt: new Date().toISOString(),
         ...(r.extra || {}),
       });
-      if (field) batch.update(db().collection('users').doc(r.uid), { [field]: admin.firestore.Timestamp.now() });
+      // set+merge: one deleted account must not fail the whole batch
+      if (field) batch.set(db().collection('users').doc(r.uid), { [field]: admin.firestore.Timestamp.now() }, { merge: true });
       sent++;
     });
     await batch.commit();
@@ -131,9 +132,10 @@ const wittzHourReminder = functions.pubsub
   .schedule('55 19 * * *')
   .timeZone(TZ)
   .onRun(async () => {
-    // Suppress "playing now" pushes during the hour — this one covers it
+    // Suppress "playing now" pushes until the hour ends (this one covers it):
+    // the 3h throttle counts from lastPlayNowAt, so backdate it accordingly.
     await db().doc('config/engagement').set(
-      { lastPlayNowAt: admin.firestore.Timestamp.fromMillis(Date.now() + 60 * 60 * 1000) },
+      { lastPlayNowAt: admin.firestore.Timestamp.fromMillis(Date.now() + 65 * 60 * 1000 - PLAY_NOW_GLOBAL_COOLDOWN_MS) },
       { merge: true }
     );
     await broadcast({

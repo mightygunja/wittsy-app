@@ -372,6 +372,8 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
         request.resource.data.userId is string &&
         request.resource.data.keys().hasAll(['userId', 'type']) &&
+        // Daily Prompt / play-now / Wittz Hour pushes come only from Cloud Functions
+        !(request.resource.data.type in ['daily_prompt', 'daily_results', 'play_now', 'wittz_hour']) &&
         (!('title' in request.resource.data) || isValidString(request.resource.data.title, 1, 200)) &&
         (!('body' in request.resource.data) || isValidString(request.resource.data.body, 1, 500));
       allow update: if isSignedIn() && 

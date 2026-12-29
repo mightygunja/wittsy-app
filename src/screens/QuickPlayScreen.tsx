@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -31,6 +31,14 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
   const styles = useMemo(() => createSettingsStyles(COLORS, SPACING), [COLORS]);
 
+  // The search can take ~10s; if the player backs out, stop — don't drop
+  // them into a game from a screen they already left.
+  const cancelledRef = useRef(false);
+  useEffect(() => {
+    cancelledRef.current = false;
+    return () => { cancelledRef.current = true; };
+  }, []);
+
   const handleQuickPlay = async () => {
     if (!user) {
       Alert.alert('Error', 'Please sign in to play');
@@ -55,8 +63,10 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       let room = await findAvailableRankedRoom(userElo);
       while (!room && Date.now() + RANKED_POLL_MS <= deadline) {
         await sleep(RANKED_POLL_MS);
+        if (cancelledRef.current) return;
         room = await findAvailableRankedRoom(userElo);
       }
+      if (cancelledRef.current) return;
 
       if (room) {
         setStatusMessage('Joining game...');
@@ -74,6 +84,7 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         // of waiting alone in an empty room.
         setStatusMessage('No ranked players right now — joining a live game...');
         const lobbyRoomId = await joinCasualLobby();
+        if (cancelledRef.current) return;
         navigation.navigate('GameRoom', { roomId: lobbyRoomId });
       }
     } catch (error: any) {
@@ -87,6 +98,9 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         // Surface the real, actionable cause instead of a generic retry message
         errorMessage = error.message;
       } else if (error.message?.includes('Game is locked')) {
+        errorMessage = error.message;
+      } else if (typeof error?.code === 'string' && error.code.startsWith('functions/') && error.message) {
+        // Casual Lobby errors are already written for players (e.g. lobby full)
         errorMessage = error.message;
       } else if (error.message?.includes('create')) {
         errorMessage = 'Failed to create game. Please try again.';
@@ -111,7 +125,7 @@ export const QuickPlayScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
       <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>⚡ Quick Match</Text>
+          <Text style={styles.sectionTitle}>⚡ Quick Play</Text>
           
           <View style={styles.settingCard}>
             <Text style={[styles.settingLabel, { marginBottom: SPACING.sm, textAlign: 'center' }]}>

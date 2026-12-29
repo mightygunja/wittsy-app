@@ -957,9 +957,14 @@ const GameRoomScreen: React.FC = () => {
 
       // Desktop browsers mostly lack a share sheet — copy the link instead
       const nav: any = Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator : null;
-      if (nav && !nav.share && nav.clipboard?.writeText) {
-        await nav.clipboard.writeText(shareMessage);
-        Alert.alert('Invite Link Copied', `Paste it to your friends:\n\n${inviteUrl}`);
+      if (nav && !nav.share) {
+        try {
+          await nav.clipboard.writeText(shareMessage);
+          Alert.alert('Invite Link Copied', `Paste it to your friends:\n\n${inviteUrl}`);
+        } catch (_) {
+          // Clipboard blocked (permissions / insecure context) — show the link
+          Alert.alert('Invite Friends', `Send your friends this link:\n\n${inviteUrl}`);
+        }
         return;
       }
       
@@ -984,8 +989,10 @@ const GameRoomScreen: React.FC = () => {
       } catch (shareError: any) {
         console.log('⚠️ Share not available, showing room code instead');
         Alert.alert(
-          'Room Code',
-          `Share this room code with friends:\n\n${room.roomCode}\n\nOr share this link:\n${inviteUrl}`,
+          room.isLobby ? 'Invite Friends' : 'Room Code',
+          room.isLobby
+            ? `Send your friends this link:\n\n${inviteUrl}`
+            : `Share this room code with friends:\n\n${room.roomCode}\n\nOr share this link:\n${inviteUrl}`,
           [{ text: 'OK' }]
         );
       }

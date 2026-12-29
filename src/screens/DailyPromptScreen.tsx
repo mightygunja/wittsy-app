@@ -248,7 +248,7 @@ export const DailyPromptScreen: React.FC<{ navigation: any }> = ({ navigation })
             <Text style={styles.cardTitle}>Your answer</Text>
             <Text style={styles.myAnswer}>“{myAnswer.answer}”</Text>
             <Text style={styles.muted}>
-              {isOpen ? 'Votes are revealed when results come out tomorrow.' : `Final: ${myAnswer.votes || 0} votes`}
+              {isOpen ? 'Results come out tomorrow — check back to see how it did.' : `Final: ${myAnswer.votes || 0} ${(myAnswer.votes || 0) === 1 ? 'vote' : 'votes'}`}
             </Text>
             {isOpen && canEdit && (
               <TouchableOpacity onPress={() => { setEditing(true); setDraft(myAnswer.answer); }} style={{ marginTop: SPACING.sm }}>
@@ -314,7 +314,7 @@ export const DailyPromptScreen: React.FC<{ navigation: any }> = ({ navigation })
               <Text style={[styles.success, { marginTop: SPACING.sm }]}>
                 {myYesterday.rank
                   ? `You placed #${myYesterday.rank} of ${yesterday.answerCount} with ${myYesterday.votes || 0} ${(myYesterday.votes || 0) === 1 ? 'vote' : 'votes'}.`
-                  : `Your answer got ${myYesterday.votes || 0} votes.`}
+                  : `Your answer got ${myYesterday.votes || 0} ${(myYesterday.votes || 0) === 1 ? 'vote' : 'votes'}.`}
               </Text>
             )}
           </View>

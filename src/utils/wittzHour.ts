@@ -47,7 +47,9 @@ export interface WittzHourStatus {
 
 export const getWittzHourStatus = (now = Date.now()): WittzHourStatus => {
   let start = startOnEasternDay(now);
-  if (now >= start + WITTZ_HOUR_LENGTH_MS) start = startOnEasternDay(now + 24 * 3600000);
+  // Step from today's start (8 PM) rather than from now: a day later than
+  // 8 PM is always the next Eastern day, even across a DST change.
+  if (now >= start + WITTZ_HOUR_LENGTH_MS) start = startOnEasternDay(start + 24 * 3600000);
   const end = start + WITTZ_HOUR_LENGTH_MS;
   const live = now >= start && now < end;
   return {

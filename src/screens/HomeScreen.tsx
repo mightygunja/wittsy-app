@@ -148,7 +148,9 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     
     // Check if user needs to see tutorial
     const checkTutorial = () => {
-      if (userProfile && !userProfile.gameplayTutorialCompleted) {
+      // Not over a game: someone who arrived through an invite link is
+      // already playing, and the tutorial would pop up on top of it.
+      if (userProfile && !userProfile.gameplayTutorialCompleted && navigation.isFocused()) {
         setTimeout(() => setShowTutorial(true), 1500);
       }
     };
@@ -269,8 +271,12 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     }
   };
 
+  // A ref guard as well as state: the deep-link listener holds an older
+  // closure, and two fast taps can both pass a state check.
+  const joiningLobbyRef = useRef(false);
   const handleJoinCasualLobby = async () => {
-    if (joiningLobby) return;
+    if (joiningLobbyRef.current) return;
+    joiningLobbyRef.current = true;
     setJoiningLobby(true);
     try {
       const lobbyRoomId = await joinCasualLobby();
@@ -278,6 +284,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     } catch (error: any) {
       Alert.alert('Couldn\'t Join', error?.message || 'The Casual Lobby is unavailable right now. Please try again.');
     } finally {
+      joiningLobbyRef.current = false;
       setJoiningLobby(false);
     }
   };
@@ -540,8 +547,9 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       }
     }
     // New players go straight into a live game — a game is always running in
-    // the Casual Lobby, with bots filling the empty seats.
-    if (firstTimer) {
+    // the Casual Lobby, with bots filling the empty seats. Only from Home: a
+    // newcomer who arrived through a friend's invite is already in a game.
+    if (firstTimer && navigation.isFocused()) {
       await handleJoinCasualLobby();
     }
   };
@@ -859,7 +867,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             <View style={styles.engageInner}>
               <Text style={styles.engageKicker}>{wittzHour.live ? '🔥 WITTZ HOUR IS LIVE' : '🕗 WITTZ HOUR'}</Text>
               <Text style={styles.engageTitle} numberOfLines={2}>
-                {wittzHour.live ? 'Real players are on — tap to play' : `Nightly at ${formatLocalTime(wittzHour.startMs)}`}
+                {wittzHour.live ? 'Live games right now — tap to play' : `Nightly at ${formatLocalTime(wittzHour.startMs)}`}
               </Text>
               <Text style={styles.engageSub}>
                 {wittzHour.live ? `Ends in ${formatCountdown(wittzHour.endsInMs)}` : `In ${formatCountdown(wittzHour.startsInMs)} · tap to play now`}
@@ -909,7 +917,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             <View style={styles.actionCard}>
               <Text style={styles.actionIcon}>⚡</Text>
               <Text style={styles.actionTitle} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.5} allowFontScaling={false}>QUICK MATCH</Text>
-              <Text style={styles.actionSubtitle} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.5} allowFontScaling={false}>Instant Game</Text>
+              <Text style={styles.actionSubtitle} adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.5} allowFontScaling={false}>Fastest Game</Text>
             </View>
           </Card>
         </Animated.View>
