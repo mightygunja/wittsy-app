@@ -93,20 +93,39 @@ async function sendNotifications(type, recipients) {
 /**
  * Broadcast one message to every engaged, opted-in user off cooldown.
  * exclude: Set of uids to skip (e.g. people already in the game).
+ * audience: 'engaged' (default) — people who've played or answered;
+ *           'accounts' — everyone who created an account (not guests).
  */
-async function broadcast({ type, prefKey, title, message, exclude, extra }) {
+async function broadcast({ type, prefKey, title, message, exclude, extra, audience = 'engaged' }) {
   const now = Date.now();
   const field = COOLDOWN_FIELD[type];
   const users = await usersWithPushTokens();
-  const recipients = users
-    .filter((u) => hasPushToken(u) && isEngaged(u) && prefsAllow(u, prefKey))
+  let candidates = users
+    .filter((u) => hasPushToken(u) && prefsAllow(u, prefKey))
     .filter((u) => !(exclude && exclude.has(u.uid)))
-    .filter((u) => !field || now - ms(u[field]) > PER_USER_COOLDOWN_MS)
+    .filter((u) => !field || now - ms(u[field]) > PER_USER_COOLDOWN_MS);
+  if (audience === 'accounts') {
+    const accounts = await withAccounts(candidates.map((u) => u.uid));
+    candidates = candidates.filter((u) => accounts.has(u.uid));
+  } else {
+    candidates = candidates.filter(isEngaged);
+  }
+  const recipients = candidates
     .slice(0, BROADCAST_LIMIT)
     .map((u) => ({ uid: u.uid, title, message, extra }));
   const sent = await sendNotifications(type, recipients);
   console.log(`📣 ${type}: sent ${sent} of ${users.length} with tokens`);
   return sent;
+}
+
+/** Of these uids, the ones that created an account (signed in with a provider, not a guest). */
+async function withAccounts(uids) {
+  const out = new Set();
+  for (let i = 0; i < uids.length; i += 100) {
+    const found = await admin.auth().getUsers(uids.slice(i, i + 100).map((uid) => ({ uid })));
+    found.users.forEach((au) => { if (au.providerData.length > 0) out.add(au.uid); });
+  }
+  return out;
 }
 
 /**
@@ -149,6 +168,8 @@ const wittzHourReminder = functions.pubsub
       prefKey: 'playNow',
       title: '🔥 Wittz Hour starts in 5 minutes',
       message: 'Live games with real players at 8 PM Eastern. Tap to grab a seat.',
+      // Everyone with an account, played or not — the nightly invite back in
+      audience: 'accounts',
     });
     return null;
   });
@@ -157,6 +178,7 @@ module.exports = {
   wittzHourReminder,
   maybeAnnouncePlayNow,
   broadcast,
+  withAccounts,
   sendNotifications,
   usersWithPushTokens,
   isEngaged,
