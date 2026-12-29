@@ -155,7 +155,7 @@ async function sendEmail({ cfg, to, email, unsubscribeUrl, idempotencyKey }) {
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      Authorization: `Bearer ${String(process.env.RESEND_API_KEY || '').trim()}`,
       'Content-Type': 'application/json',
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
@@ -263,7 +263,7 @@ async function recipients(cfg, week) {
 async function loadConfig() {
   const cfg = (await configRef().get()).data() || {};
   const missing = ['from', 'mailingAddress'].filter((k) => !cfg[k]);
-  if (!process.env.RESEND_API_KEY) missing.push('RESEND_API_KEY secret');
+  if (!String(process.env.RESEND_API_KEY || '').trim()) missing.push('RESEND_API_KEY secret');
   return { cfg, missing };
 }
 
