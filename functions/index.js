@@ -41,6 +41,11 @@ exports.voteDailyAnswer = dailyPrompt.voteDailyAnswer;
 const engagement = require('./engagement');
 exports.wittzHourReminder = engagement.wittzHourReminder;
 
+const email = require('./email');
+exports.weeklyEmailDigest = email.weeklyEmailDigest;
+exports.sendTestDigest = email.sendTestDigest;
+exports.emailUnsubscribe = email.emailUnsubscribe;
+
 // One-time initialization
 exports.initializeCollections = initCollections.initializeCollections;
 

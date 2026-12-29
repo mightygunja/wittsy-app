@@ -8,7 +8,8 @@ import { monetization } from '../services/monetization';
 import { battlePass } from '../services/battlePassService';
 import { analytics } from '../services/analytics';
 import { friendlyAuthError } from '../utils/authErrors';
-import { initializePushNotifications } from '../services/pushNotificationService.expo';
+import { registerPushIfPermitted } from '../services/pushNotificationService.expo';
+import { registerWebPushToken, unregisterWebPush } from '../services/webPush';
 import { isExpoGo } from '../utils/platform';
 
 interface AuthContextType {
@@ -50,11 +51,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Initialize Battle Pass (requires authentication)
         await battlePass.initialize();
 
-        // Register this device for push notifications (native builds only —
-        // web has no push channel and Expo Go lacks the module). Deliberately
-        // not awaited: the OS permission prompt must not block sign-in.
-        if (Platform.OS !== 'web' && !isExpoGo()) {
-          initializePushNotifications(firebaseUser.uid).catch((pushError) =>
+        // Register this device/browser for push notifications. Not awaited.
+        // (Expo Go lacks the native module.)
+        // Only registers if already allowed — asking happens in
+        // NotificationOptInCard (after a game / on Home), with context.
+        if (Platform.OS === 'web') {
+          registerWebPushToken(firebaseUser.uid).catch((pushError) =>
+            console.warn('Web push registration failed:', pushError)
+          );
+        } else if (!isExpoGo()) {
+          registerPushIfPermitted(firebaseUser.uid).catch((pushError) =>
             console.error('Push notification init failed:', pushError)
           );
         }
@@ -135,6 +141,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const handleSignOut = async () => {
     setLoading(true);
     try {
+      // Browser push: detach this browser first (needs the signed-in user)
+      if (Platform.OS === 'web' && user?.uid) {
+        await unregisterWebPush(user.uid).catch(() => {});
+      }
       await authService.signOut();
     } finally {
       setLoading(false);

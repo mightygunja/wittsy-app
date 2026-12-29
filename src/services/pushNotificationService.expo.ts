@@ -107,36 +107,68 @@ export const saveFCMToken = async (userId: string, token: string): Promise<void>
 /**
  * Initialize push notifications
  */
-export const initializePushNotifications = async (userId: string): Promise<void> => {
+let listenersAttached = false;
+
+/** Save this device's token and listen for notifications (permission already granted). */
+const registerDevice = async (userId: string): Promise<void> => {
+  const token = await getFCMToken();
+  if (token) {
+    await saveFCMToken(userId, token);
+  }
+  if (listenersAttached) return;
+  listenersAttached = true;
+
+  // Handle notifications received while app is in foreground
+  Notifications.addNotificationReceivedListener((notification) => {
+    console.log('Foreground notification:', notification);
+    handleForegroundNotification(notification);
+  });
+
+  // Handle notification taps
+  Notifications.addNotificationResponseReceivedListener((response) => {
+    console.log('Notification tapped:', response);
+    handleNotificationPress(response.notification);
+  });
+};
+
+/** Current OS permission: 'granted' | 'denied' | 'undetermined' (never prompts). */
+export const getNotificationPermissionStatus = async (): Promise<{ status: string; canAskAgain: boolean }> => {
   try {
-    // Request permission
+    const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+    return { status, canAskAgain: canAskAgain !== false };
+  } catch {
+    return { status: 'undetermined', canAskAgain: false };
+  }
+};
+
+/**
+ * On sign-in: register the device only if the person already allowed
+ * notifications. The OS prompt is saved for NotificationOptInCard, which
+ * asks with context (after a game / on Home) — iOS only lets an app ask once.
+ */
+export const registerPushIfPermitted = async (userId: string): Promise<void> => {
+  try {
+    const { status } = await getNotificationPermissionStatus();
+    if (status === 'granted') await registerDevice(userId);
+  } catch (error) {
+    console.error('Failed to register push notifications:', error);
+  }
+};
+
+/** Ask for permission (shows the OS prompt if not decided yet), then register. Returns granted. */
+export const initializePushNotifications = async (userId: string): Promise<boolean> => {
+  try {
     const hasPermission = await requestNotificationPermission();
     if (!hasPermission) {
       console.log('User denied notification permission');
-      return;
+      return false;
     }
-
-    // Get push token
-    const token = await getFCMToken();
-    if (token) {
-      await saveFCMToken(userId, token);
-    }
-
-    // Handle notifications received while app is in foreground
-    Notifications.addNotificationReceivedListener((notification) => {
-      console.log('Foreground notification:', notification);
-      handleForegroundNotification(notification);
-    });
-
-    // Handle notification taps
-    Notifications.addNotificationResponseReceivedListener((response) => {
-      console.log('Notification tapped:', response);
-      handleNotificationPress(response.notification);
-    });
-
+    await registerDevice(userId);
     console.log('✅ Push notifications initialized');
+    return true;
   } catch (error) {
     console.error('Failed to initialize push notifications:', error);
+    return false;
   }
 };
 

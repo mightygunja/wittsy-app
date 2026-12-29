@@ -19,6 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { haptics } from '../../services/haptics';
 import { AvatarDisplay } from '../avatar/AvatarDisplay';
 import { useTheme } from '../../hooks/useTheme';
+import { NotificationOptInCard } from '../common/NotificationOptInCard';
 
 const { width: W, height: H } = Dimensions.get('window');
 
@@ -479,6 +480,11 @@ export const FinalResultsScreen: React.FC<FinalResultsScreenProps> = ({
           <Text style={styles.rewardsNote}>{rewardsNote}</Text>
         ) : null}
 
+        {/* Just had fun: best moment to offer notifications */}
+        <View style={styles.optIn}>
+          <NotificationOptInCard placement="game_over" />
+        </View>
+
         {/* Buttons */}
         <View style={styles.buttons}>
           {nextGameInSeconds != null ? (
@@ -681,6 +687,12 @@ const createStyles = (COLORS: any) => StyleSheet.create({
     textTransform: 'uppercase',
     color: COLORS.textTertiary,
     marginTop: 2,
+  },
+  optIn: {
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
   },
   buttons: {
     flexDirection: 'row',

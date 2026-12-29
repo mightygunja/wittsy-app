@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useSettings } from '../../contexts/SettingsContext';
 import { useTheme } from '../../hooks/useTheme';
 import { useAuth } from '../../hooks/useAuth';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { firestore } from '../../services/firebase';
 import { BackButton } from '../../components/common/BackButton';
 import { SPACING } from '../../utils/constants';
@@ -21,7 +21,49 @@ export const NotificationSettingsScreen: React.FC = () => {
   const { colors: COLORS } = useTheme();
   const navigation = useNavigation();
   const { settings, updateNotifications } = useSettings();
-  const { user } = useAuth();
+  const { user, isGuest } = useAuth();
+
+  // Weekly email lives only in Firestore (the unsubscribe link can change it),
+  // so read it from there rather than local settings. Unset = on, except in
+  // Europe, where it stays off until the person turns it on.
+  const inEurope = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith('Europe/');
+    } catch {
+      return false;
+    }
+  })();
+  const [weeklyEmail, setWeeklyEmail] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!user?.uid || isGuest) return;
+    getDoc(doc(firestore, 'users', user.uid))
+      .then((snap) => {
+        const data: any = snap.data() || {};
+        const pref = data.notificationPrefs?.weeklyEmail;
+        // Same rule as the server (functions/email.js): Europe needs an explicit opt-in
+        const european = inEurope || String(data.analytics?.timezone || '').startsWith('Europe/');
+        setWeeklyEmail(pref === false ? false : european ? data.emailConsent === true : true);
+      })
+      .catch(() => setWeeklyEmail(!inEurope));
+  }, [user?.uid, isGuest]);
+
+  const handleWeeklyEmail = async (value: boolean) => {
+    if (!user?.uid) return;
+    const previous = weeklyEmail;
+    setWeeklyEmail(value);
+    try {
+      await setDoc(
+        doc(firestore, 'users', user.uid),
+        value
+          ? { notificationPrefs: { weeklyEmail: true }, emailConsent: true, emailConsentAt: new Date().toISOString() }
+          : { notificationPrefs: { weeklyEmail: false } },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error('Failed to save weekly email preference:', error);
+      setWeeklyEmail(previous);
+    }
+  };
 
   const handleToggle = async (key: keyof typeof settings.notifications, value: boolean) => {
     await updateNotifications({ [key]: value });
@@ -298,6 +340,30 @@ export const NotificationSettingsScreen: React.FC = () => {
             </View>
           </View>
         </View>
+
+        {/* Email (accounts only: guests have no email address) */}
+        {!isGuest && weeklyEmail !== null && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Email</Text>
+
+            <View style={styles.settingCard}>
+              <View style={styles.settingRow}>
+                <View style={styles.settingInfo}>
+                  <Text style={styles.settingLabel}>Weekly Email</Text>
+                  <Text style={styles.settingDescription}>
+                    Daily Prompt winners and Wittz Hour, once a week
+                  </Text>
+                </View>
+                <Switch
+                  value={weeklyEmail}
+                  onValueChange={handleWeeklyEmail}
+                  trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                  thumbColor={COLORS.surface}
+                />
+              </View>
+            </View>
+          </View>
+        )}
 
         {/* Note */}
         <View style={styles.noteContainer}>

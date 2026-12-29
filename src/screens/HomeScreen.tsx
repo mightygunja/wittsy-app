@@ -9,6 +9,7 @@ import { useNotifications } from '../hooks/useNotifications';
 import { useTheme } from '../hooks/useTheme';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
+import { NotificationOptInCard } from '../components/common/NotificationOptInCard';
 import { Badge } from '../components/common/Badge';
 import { CurrencyDisplay } from '../components/common/CurrencyDisplay';
 import { GameplayTutorial } from '../components/tutorial/GameplayTutorial';
@@ -912,6 +913,9 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             fullWidth
           />
         </Animated.View>
+
+        {/* Ask for notifications with context (shown only while undecided) */}
+        <NotificationOptInCard placement="home" />
 
         {/* Daily Prompt + Wittz Hour */}
         <Animated.View style={[styles.engageRow, { opacity: fadeAnim }]}>

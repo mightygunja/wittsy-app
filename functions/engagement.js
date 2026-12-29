@@ -36,7 +36,9 @@ const ms = (v) => (!v ? 0 : typeof v.toMillis === 'function' ? v.toMillis() : ne
 
 // The app saves the device token as expoPushToken (pushToken is an older name)
 const tokenOf = (u) => u.expoPushToken || u.pushToken;
-const hasPushToken = (u) => typeof tokenOf(u) === 'string' && tokenOf(u).startsWith('ExponentPushToken');
+const hasPushToken = (u) =>
+  (typeof tokenOf(u) === 'string' && tokenOf(u).startsWith('ExponentPushToken')) ||
+  (Array.isArray(u.webPushTokens) && u.webPushTokens.length > 0); // browser push (wittz.app)
 
 /** Has this person had a good first experience (so a nudge is welcome)? */
 const isEngaged = (u) =>
@@ -48,7 +50,7 @@ function prefsAllow(u, prefKey) {
   return p[prefKey] !== false;
 }
 
-/** Users with a device token (web-only and permission-denied users have none). */
+/** Users with a phone (Expo) token or a browser (web push) token. */
 async function usersWithPushTokens() {
   const byUid = new Map();
   for (const field of ['expoPushToken', 'pushToken']) {
@@ -59,6 +61,8 @@ async function usersWithPushTokens() {
       .get();
     snap.docs.forEach((d) => byUid.set(d.id, { uid: d.id, ...d.data() }));
   }
+  const web = await db().collection('users').where('hasWebPush', '==', true).limit(5000).get();
+  web.docs.forEach((d) => byUid.set(d.id, { uid: d.id, ...d.data() }));
   return [...byUid.values()];
 }
 
