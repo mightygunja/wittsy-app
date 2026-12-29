@@ -71,6 +71,10 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
+  // Set the moment the tutorial is finished or skipped. The saved flag only
+  // reaches userProfile later, and Home re-checks the tutorial on every
+  // focus — without this, coming back from the first game re-opened it.
+  const tutorialDoneRef = useRef(false);
   const [showDailyReward, setShowDailyReward] = useState(false);
   const [dailyRewardClaimedThisSession, setDailyRewardClaimedThisSession] = useState(false);
   const dailyRewardCheckedRef = useRef(false);
@@ -153,9 +157,9 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     const scheduleTutorial = () => {
       if (tutorialTimer) clearTimeout(tutorialTimer);
       tutorialTimer = null;
-      if (userProfile && !userProfile.gameplayTutorialCompleted && navigation.isFocused()) {
+      if (userProfile && !userProfile.gameplayTutorialCompleted && !tutorialDoneRef.current && navigation.isFocused()) {
         tutorialTimer = setTimeout(() => {
-          if (navigation.isFocused()) setShowTutorial(true);
+          if (navigation.isFocused() && !tutorialDoneRef.current) setShowTutorial(true);
         }, 1500);
       }
     };
@@ -584,6 +588,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   };
 
   const handleTutorialComplete = async () => {
+    tutorialDoneRef.current = true;
     setShowTutorial(false);
     const firstTimer = ((userProfile as any)?.stats?.gamesPlayed || 0) === 0;
     if (user?.uid) {
@@ -605,6 +610,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   };
 
   const handleTutorialSkip = async () => {
+    tutorialDoneRef.current = true;
     setShowTutorial(false);
     const firstTimer = ((userProfile as any)?.stats?.gamesPlayed || 0) === 0;
     if (user?.uid) {
