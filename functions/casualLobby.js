@@ -23,8 +23,9 @@ const engagement = require('./engagement');
 
 const LOBBY_MIN_PARTICIPANTS = 4;
 // Short games: a first visit is a few minutes, so a lobby game should be too
-// (with three bots and one person this is roughly 5–7 minutes).
-const LOBBY_WINNING_VOTES = 8;
+// The round winner gets a +2 bonus on top of their votes, so with three bots
+// and one person a round win is worth ~4: 12 is about 3–5 rounds (~1 min each).
+const LOBBY_WINNING_VOTES = 12;
 const NEXT_GAME_COUNTDOWN_SEC = 20;
 const LOBBY_IDLE_ROUNDS = 2;               // missed answers in a row before a seat is freed
 const LOBBY_STALE_MS = 10 * 60 * 1000;     // no person has answered for this long → replace the game
