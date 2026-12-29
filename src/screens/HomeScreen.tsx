@@ -606,6 +606,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const handleTutorialSkip = async () => {
     setShowTutorial(false);
+    const firstTimer = ((userProfile as any)?.stats?.gamesPlayed || 0) === 0;
     if (user?.uid) {
       try {
         await updateDoc(doc(firestore, 'users', user.uid), {
@@ -616,6 +617,10 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       } catch (error) {
         console.error('Failed to mark tutorial as skipped:', error);
       }
+    }
+    // Skipping means "let me play" — same as finishing: first game now
+    if (firstTimer && navigation.isFocused()) {
+      await handleJoinCasualLobby();
     }
   };
 
