@@ -6,8 +6,9 @@
  * each one as an Expo push to the recipient's device, gated on the
  * preferences the client mirrors to users/{uid}.notificationPrefs.
  *
- * Tokens are saved by the client on sign-in (users/{uid}.pushToken); tokens
- * Expo reports as dead are cleared so we stop sending to them.
+ * Tokens are saved by the client on sign-in as users/{uid}.expoPushToken
+ * (older docs may have pushToken); tokens Expo reports as dead are cleared
+ * so we stop sending to them.
  */
 
 const functions = require('firebase-functions');
@@ -44,7 +45,8 @@ exports.sendPushOnNotification = functions.firestore
     if (!userSnap.exists) return null;
     const user = userSnap.data();
 
-    const token = user.pushToken;
+    // The app saves expoPushToken; pushToken is the older name
+    const token = user.expoPushToken || user.pushToken;
     if (!token || typeof token !== 'string' || !token.startsWith('ExponentPushToken')) {
       return null; // no device registered (web-only user, or permission denied)
     }
@@ -80,7 +82,10 @@ exports.sendPushOnNotification = functions.firestore
       if (ticket && ticket.status === 'error') {
         console.warn('Expo push error:', ticket.message, ticket.details?.error);
         if (ticket.details?.error === 'DeviceNotRegistered') {
-          await userRef.update({ pushToken: admin.firestore.FieldValue.delete() });
+          await userRef.update({
+            expoPushToken: admin.firestore.FieldValue.delete(),
+            pushToken: admin.firestore.FieldValue.delete(),
+          });
         }
       }
     } catch (err) {

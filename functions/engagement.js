@@ -34,7 +34,9 @@ const COOLDOWN_FIELD = {
 
 const ms = (v) => (!v ? 0 : typeof v.toMillis === 'function' ? v.toMillis() : new Date(v).getTime() || 0);
 
-const hasPushToken = (u) => typeof u.pushToken === 'string' && u.pushToken.startsWith('ExponentPushToken');
+// The app saves the device token as expoPushToken (pushToken is an older name)
+const tokenOf = (u) => u.expoPushToken || u.pushToken;
+const hasPushToken = (u) => typeof tokenOf(u) === 'string' && tokenOf(u).startsWith('ExponentPushToken');
 
 /** Has this person had a good first experience (so a nudge is welcome)? */
 const isEngaged = (u) =>
@@ -48,12 +50,16 @@ function prefsAllow(u, prefKey) {
 
 /** Users with a device token (web-only and permission-denied users have none). */
 async function usersWithPushTokens() {
-  const snap = await db().collection('users')
-    .where('pushToken', '>=', 'ExponentPushToken')
-    .where('pushToken', '<', 'ExponentPushToken\uf8ff')
-    .limit(5000)
-    .get();
-  return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+  const byUid = new Map();
+  for (const field of ['expoPushToken', 'pushToken']) {
+    const snap = await db().collection('users')
+      .where(field, '>=', 'ExponentPushToken')
+      .where(field, '<', 'ExponentPushToken\uf8ff')
+      .limit(5000)
+      .get();
+    snap.docs.forEach((d) => byUid.set(d.id, { uid: d.id, ...d.data() }));
+  }
+  return [...byUid.values()];
 }
 
 /**
