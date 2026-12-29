@@ -192,8 +192,8 @@ const openDailyPrompt = functions.pubsub
   });
 
 /**
- * Noon Eastern: yesterday's answerers hear how they did; other engaged users
- * get today's prompt. One push each.
+ * Noon Eastern: yesterday's answerers hear how they did; everyone else who
+ * created an account (guests excluded) gets today's prompt. One push each.
  */
 const dailyPromptReminder = functions.pubsub
   .schedule('0 12 * * *')
@@ -234,8 +234,16 @@ const dailyPromptReminder = functions.pubsub
       });
     }
     const told = new Set(resultRecipients.map((r) => r.uid));
-    const promptRecipients = users
-      .filter((u) => !told.has(u.uid) && engagement.isEngaged(u) && canPush(u))
+    // Today's prompt goes to everyone who created an account (not guests),
+    // played or not — the Daily Prompt is the easiest way back in.
+    const candidates = users.filter((u) => !told.has(u.uid) && canPush(u));
+    const withAccount = new Set();
+    for (let i = 0; i < candidates.length; i += 100) {
+      const found = await admin.auth().getUsers(candidates.slice(i, i + 100).map((u) => ({ uid: u.uid })));
+      found.users.forEach((au) => { if (au.providerData.length > 0) withAccount.add(au.uid); });
+    }
+    const promptRecipients = candidates
+      .filter((u) => withAccount.has(u.uid))
       .slice(0, 500)
       .map((u) => ({ uid: u.uid, title: "📝 Today's Daily Prompt is live", message: `"${snippet}" — answer in 10 seconds, vote on the funniest.` }));
 
